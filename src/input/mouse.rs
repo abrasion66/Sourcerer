@@ -1,0 +1,224 @@
+use super::{config_cat_rows, cycle, dropdown_bounds, in_box, list_modal_index, mrect, paste_into, top_item_at};
+use crate::app::{ActivePane, App};
+use crate::git::GitTab;
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
+    match me.kind {
+        MouseEventKind::Down(MouseButton::Left) => { app.preview_sel = None; handle_click(app, me.column, me.row, tw, th); }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            let tree_w = app.tree_pane_width(tw);
+            if app.menu_open.is_none() && !app.has_blocking_modal() && me.column >= tree_w && me.row >= 2 && me.row + 2 < th {
+                let idx = app.preview_scroll + (me.row - 2) as usize;
+                app.preview_sel = Some(match app.preview_sel { Some((s, _)) => (s, idx), None => (idx, idx) });
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None;
+            if let Some((a, b)) = app.preview_sel {
+                let (lo, hi) = (a.min(b), a.max(b));
+                let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
+                let raw_lines: Vec<String> = if let Some(old_l) = cur_path.and_then(|cp| app.file_diffs.get(cp)) {
+                    crate::ui::plain_diff_lines(old_l, &app.preview_lines)
+                } else {
+                    app.preview_lines.clone()
+                };
+                if lo < raw_lines.len() {
+                    let end = hi.min(raw_lines.len().saturating_sub(1));
+                    let snippet = raw_lines[lo..=end].join(std::str::from_utf8(&[10]).unwrap_or(""));
+                    let nl = char::from(10);
+                    let bt = "`".repeat(3);
+                    let payload = format!("Extrait de `{}` (lignes {}-{}) :{nl}{bt}{nl}{snippet}{nl}{bt}", app.preview_title, lo + 1, end + 1);
+                    crate::clipboard::write_primary(&payload);
+                    app.status_message = format!("✓ {} ligne(s) copiée(s) depuis {}", end - lo + 1, app.preview_title);
+                }
+            }
+        }
+        MouseEventKind::Down(MouseButton::Middle) => { if let Some((_, true, ref mut txt, ref mut cur)) = app.git_dialog { paste_into(txt, cur); } }
+        MouseEventKind::Moved => handle_move(app, me.column, me.row, tw, th),
+        MouseEventKind::ScrollUp => {
+            if let Some((ref mut tab, false, _, _)) = app.git_dialog { if !app.git_right_focus { *tab = tab.step(app.git_is_repo_cache, -1); } else if *tab == GitTab::Status { app.git_status_scroll = app.git_status_scroll.saturating_sub(1); } else if *tab == GitTab::Commit { app.commit_scroll = app.commit_scroll.saturating_sub(1); } else if *tab == GitTab::Log { app.git_log_scroll = app.git_log_scroll.saturating_sub(1); } }
+            else if let Some((cat, ref mut row)) = app.config_modal { let max_r = config_cat_rows(cat); *row = cycle(*row, max_r, -1); }
+            else if let Some((ref rows, cur, col)) = app.crates_modal.clone() { let (nc, ncol) = crate::crates_upd::crates_move_row(rows, cur, col, -1); app.crates_modal = Some((rows.clone(), nc, ncol)); }
+            else if app.clip_viewer.is_some() { app.clip_scroll = app.clip_scroll.saturating_sub(2); }
+            else if app.cargo_output.is_some() { app.cargo_scroll = app.cargo_scroll.saturating_sub(2); }
+            else if let Some((_, _, ref mut c)) = app.dir_picker { *c = c.saturating_sub(1); }
+            else if app.todo_viewer_open { let d = if app.todo_expanded.is_some() { -2 } else { -1 }; App::nav_expandable(&mut app.todo_cursor, app.todo_expanded, &mut app.todo_scroll, app.todo_items.len(), d); }
+            else if app.log_viewer_open { let d = if app.log_expanded.is_some() { -2 } else { -1 }; App::nav_expandable(&mut app.log_cursor, app.log_expanded, &mut app.log_scroll, app.cmd_logs.len(), d); }
+            else if app.archive_modal.is_some() { app.archive_cursor = app.archive_cursor.saturating_sub(1); }
+            else if app.export_modal_open { app.export_move(-1, false); }
+            else if me.column < app.tree_pane_width(tw) { app.move_up(); }
+            else { app.preview_scroll = app.preview_scroll.saturating_sub(2); }
+        }
+        MouseEventKind::ScrollDown => {
+            if let Some((ref mut tab, false, _, _)) = app.git_dialog { if !app.git_right_focus { *tab = tab.step(app.git_is_repo_cache, 1); } else if *tab == GitTab::Status { if let Some((_, ref rows, _, _)) = app.git_status_data { let vis_h = (th * 52 / 100).saturating_sub(12) as usize; if app.git_status_scroll + vis_h < rows.len() { app.git_status_scroll += 1; } } } else if *tab == GitTab::Commit { app.commit_scroll += 1; } else if *tab == GitTab::Log && app.git_log_scroll + 6 < app.git_log_cache.len() { app.git_log_scroll += 1; } }
+            else if let Some((cat, ref mut row)) = app.config_modal { let max_r = config_cat_rows(cat); *row = cycle(*row, max_r, 1); }
+            else if let Some((ref rows, cur, col)) = app.crates_modal.clone() { let (nc, ncol) = crate::crates_upd::crates_move_row(rows, cur, col, 1); app.crates_modal = Some((rows.clone(), nc, ncol)); }
+            else if app.clip_viewer.is_some() { app.clip_scroll += 2; }
+            else if app.cargo_output.is_some() { app.cargo_scroll += 2; }
+            else if let Some((_, ref it, ref mut c)) = app.dir_picker { if *c + 1 < it.len() { *c += 1; } }
+            else if app.todo_viewer_open { let d = if app.todo_expanded.is_some() { 2 } else { 1 }; App::nav_expandable(&mut app.todo_cursor, app.todo_expanded, &mut app.todo_scroll, app.todo_items.len(), d); }
+            else if app.log_viewer_open { let d = if app.log_expanded.is_some() { 2 } else { 1 }; App::nav_expandable(&mut app.log_cursor, app.log_expanded, &mut app.log_scroll, app.cmd_logs.len(), d); }
+            else if app.archive_modal.is_some() { if app.archive_cursor + 1 < app.archive_list.len() { app.archive_cursor += 1; } }
+            else if app.export_modal_open { app.export_move(1, false); }
+            else if me.column < app.tree_pane_width(tw) { app.move_down(); }
+            else { app.preview_scroll += 2; }
+        }
+        _ => {}
+    }
+}
+
+fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
+    if app.has_blocking_modal() { app.hovered_top = None; }
+    else { app.hovered_top = if row == 0 { top_item_at(col) } else { None }; }
+    if app.pending_cmd.is_some() || app.confirm_quit || app.confirm_cancel_cargo || app.confirm_delete.is_some() || app.show_help { return; }
+    if row == 0 {
+        if let Some(m_idx) = app.menu_open {
+            match app.hovered_top {
+                Some(i @ 0..=2) if m_idx != i => app.open_menu(i),
+                Some(3..=5) | None => { app.menu_open = None; }
+                _ => {}
+            }
+        }
+    } else if let Some(m_idx) = app.menu_open {
+        let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
+        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { app.menu_item = (row - 2) as usize; }
+    } else if app.cargo_modal_open && app.cargo_output.is_none() {
+        let mw = 56u16.min(tw.saturating_sub(4)); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(12u16.min(th.saturating_sub(2)))) / 2);
+        if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; }
+    } else if let Some((_, false, _, _)) = app.git_dialog {
+        let (x0, y0, mw, mh) = mrect(84, 66, tw, th);
+        if in_box(col, row, (x0, y0, mw, mh)) { app.git_right_focus = col >= x0 + 23; }
+    } else if let Some((_, ref items, ref mut cur)) = app.dir_picker {
+        if let Some(idx) = list_modal_index(col, row, tw, th, 64, 68, items.len()) { *cur = idx; }
+    } else if app.export_modal_open {
+        if let Some(idx) = list_modal_index(col, row, tw, th, 66, 74, app.nodes.len()) { app.export_cursor = idx; }
+    } else if app.todo_viewer_open && app.todo_expanded.is_none() {
+        if let Some(idx) = list_modal_index(col, row, tw, th, 86, 76, app.todo_items.len()) { app.todo_cursor = idx; }
+    } else if app.log_viewer_open && app.log_expanded.is_none() {
+        if let Some(idx) = list_modal_index(col, row, tw, th, 86, 76, app.cmd_logs.len()) { app.log_cursor = idx; }
+    } else if !app.has_blocking_modal() && app.menu_open.is_none() && row >= 1 && row + 1 < th {
+        app.active_pane = if col < app.tree_pane_width(tw) { ActivePane::Tree } else { ActivePane::Preview };
+    }
+}
+
+fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
+    if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect(58, 36, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_cargo(); } else { app.confirm_cancel_cargo = false; } return; }
+    if app.confirm_quit { app.confirm_quit = false; return; }
+    if app.confirm_delete.is_some() { app.confirm_delete = None; return; }
+    if app.show_help { app.show_help = false; return; }
+    if app.pending_cmd.is_some() {
+        let (x0, y0, mw, mh) = crate::modals::init_cmd_box(w, h);
+        if in_box(col, row, (x0, y0, mw, mh)) { if col < x0 + mw / 2 { app.apply_pending_cmd(); } else { app.dismiss_pending_cmd(); } }
+        else { app.dismiss_pending_cmd(); }
+        return;
+    }
+    if let Some((ref rows, cur, sel_col)) = app.crates_modal.clone() {
+        let (x0, y0, mw, mh) = mrect(80, 56, w, h);
+        if !in_box(col, row, (x0, y0, mw, mh)) { app.crates_modal = None; return; }
+        let c_start = x0 + mw * 28 / 100; let c_w = (mw * 24 / 100).max(1);
+        let clicked_col = if col < c_start { 0 } else { ((col - c_start) / c_w).min(2) as usize };
+        if row >= y0 + 3 {
+            let idx = (row - (y0 + 3)) as usize;
+            if idx < rows.len() {
+                let valid = clicked_col == 0 || (clicked_col == 1 && rows[idx].minor_upd.is_some()) || (clicked_col == 2 && rows[idx].major_bump.is_some());
+                if valid { let same = idx == cur && clicked_col == sel_col; app.crates_modal = Some((rows.clone(), idx, clicked_col)); if same { app.apply_crate_col(); } }
+            }
+        }
+        return;
+    }
+    if let Some(m_idx) = app.menu_open {
+        let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
+        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { app.menu_item = (row - 2) as usize; app.execute_menu_item(); }
+        else { app.menu_open = None; }
+        return;
+    }
+    if let Some((_, ref items, ref mut cur)) = app.dir_picker {
+        let (x0, y0, mw, mh) = mrect(64, 68, w, h);
+        if !in_box(col, row, (x0, y0, mw, mh)) { app.dir_picker = None; return; }
+        if row > y0 && row + 1 < y0 + mh { let idx = (row - y0 - 1) as usize; if let Some((_, next_p)) = items.get(idx).cloned() { *cur = idx; app.load_dir_picker(next_p); } }
+        return;
+    }
+    if let Some((ref mut cat, ref mut sel_row)) = app.config_modal {
+        let (x0, y0, mw, mh) = mrect(74, 46, w, h);
+        if !in_box(col, row, (x0, y0, mw, mh)) { app.config_modal = None; return; }
+        let ry = row.saturating_sub(y0 + 1);
+        if col < x0 + 18 { if ry <= 4 { *cat = ry as usize; *sel_row = 0; } }
+        else if *cat == 0 && (1..=4).contains(&ry) { let m = (ry - 1) as u8; *sel_row = m as usize; app.set_sound_mode(m); }
+        else if *cat == 1 && (1..=2).contains(&ry) { *sel_row = (ry - 1) as usize; if ry == 1 { app.archive_fmt = if app.archive_fmt == "7z" { "zip".into() } else { "7z".into() }; } else { app.archive_lvl = (app.archive_lvl + 1) % 3; } app.save_cfg(); }
+        else if *cat == 3 && (1..=4).contains(&ry) { let idx = (ry - 1) as usize; *sel_row = idx; app.cargo_verbose[idx] = (app.cargo_verbose[idx] + 1) % 3; app.save_cfg(); }
+        else if *cat == 4 && ry == 1 { let l = app.github_user.chars().count(); app.config_gh_edit = Some((app.github_user.clone(), l)); }
+        else if *cat == 2 && (1..=3).contains(&ry) { *sel_row = (ry - 1) as usize; app.dir_picker_target = (ry - 1) as u8; let d = match ry { 1 => app.projects_dir.clone(), 2 => app.archive_dir.clone(), _ => app.export_dir.clone() }; app.load_dir_picker(d); }
+        return;
+    }
+    if let Some((tab, ed, _, _)) = app.git_dialog.clone() {
+        if ed && tab == GitTab::Commit { let (ex0, ey0, emw, emh) = mrect(72, 44, w, h); if !in_box(col, row, (ex0, ey0, emw, emh)) { if app.commit_cursor >= app.saved_commits.len() { app.commit_cursor = app.saved_commits.len().saturating_sub(1); } app.git_dialog = Some((GitTab::Commit, false, String::new(), 0)); } return; }
+        let (x0, y0, mw, mh) = mrect(84, 66, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.git_dialog = None; return; }
+        let is_repo = app.git_is_repo_cache; let ry = row.saturating_sub(y0 + 1) as usize;
+        if col < x0 + 23 { if let Some(&nt) = GitTab::ALL.get(ry) { if nt.enabled(is_repo) { app.git_dialog = Some((nt, false, String::new(), 0)); } } }
+        else if !ed {
+            match tab {
+                GitTab::Init => { app.git_dialog = None; match crate::git::init_repo(&app.root_dir) { Ok(m) => { app.git_is_repo_cache = true; app.rebuild_tree(); app.status_message = m; } Err(e) => app.status_message = format!("✗ {e}") } }
+                GitTab::Status => { app.git_right_focus = true; if row == y0 + 1 && col > x0 + 23 && col < x0 + mw.saturating_sub(1) { let rx_w = mw.saturating_sub(25).max(1); let rel = col - (x0 + 24); let c_idx = if rel < rx_w * 12 / 100 { 0 } else if rel < rx_w * 60 / 100 { 1 } else if rel < rx_w * 74 / 100 { 2 } else { 3 }; app.sort_git_status(c_idx); } else if row >= y0 + 3 { let idx = app.git_status_scroll + (row - (y0 + 3)) as usize; app.toggle_git_stage_at(idx); } }
+                GitTab::Push => { app.git_hold = Some((GitTab::Push, std::time::Instant::now())); }
+                GitTab::Pull => app.run_git_preset(tab),
+                GitTab::Commit => {
+                    app.git_right_focus = true;
+                    let pane_h = mh.saturating_sub(6).max(8);
+                    let cv = crate::modals::build_commit_view(app, mw.saturating_sub(23), pane_h);
+                    if !app.saved_commits.is_empty() && row == y0 + cv.btn_y_offset {
+                        let rx_mid = x0 + 23 + mw.saturating_sub(23) / 2;
+                        if col < rx_mid { app.export_commits_to_ram(); }
+                        else { app.git_hold = Some((GitTab::Commit, std::time::Instant::now())); }
+                        return;
+                    } else if row >= y0 + 1 && col >= x0 + mw.saturating_sub(6) {
+                        if let Some(&(idx, true)) = cv.row_map.get((row - (y0 + 1)) as usize) {
+                            app.commit_cursor = idx;
+                            app.remove_saved_commit();
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    if app.archive_modal.is_some() {
+        let (x0, y0, mw, mh, lh) = crate::modals::archive_popup_box(app, w, h);
+        if !in_box(col, row, (x0, y0, mw, mh)) { app.archive_modal = None; }
+        else if row == y0 + 6 { if col < x0 + mw / 3 { app.restore_hold = None; app.confirm_project_archive(); } else if col < x0 + mw * 2 / 3 && !app.archive_list.is_empty() { app.archive_btn = 1; app.restore_hold = Some(std::time::Instant::now()); } else { app.restore_hold = None; app.archive_modal = None; } }
+        else if !app.archive_list.is_empty() && row >= y0 + 8 && row < y0 + 8 + lh { let skip = app.archive_cursor.saturating_sub((lh as usize).saturating_sub(1)); let idx = skip + (row - (y0 + 8)) as usize; if idx < app.archive_list.len() { app.archive_cursor = idx; if col >= x0 + mw.saturating_sub(7) { app.delete_selected_archive(); } } }
+        return;
+    }
+    if app.export_modal_open { if let Some(idx) = list_modal_index(col, row, w, h, 66, 74, app.nodes.len()) { app.export_cursor = idx; app.toggle_export_check(idx); } else if !in_box(col, row, mrect(66, 74, w, h)) { app.export_modal_open = false; } return; }
+    if app.log_viewer_open { if let Some(idx) = list_modal_index(col, row, w, h, 86, 76, app.cmd_logs.len()) { app.log_cursor = idx; app.toggle_log_expand(None); } else if !in_box(col, row, mrect(86, 76, w, h)) { app.log_viewer_open = false; app.log_expanded = None; app.log_scroll = 0; app.unseen_logs.clear(); } return; }
+    if app.cargo_modal_open {
+        if app.cargo_output.is_some() {
+            let (x0, y0, mw, mh) = mrect(78, 74, w, h); let ok = app.cargo_output.as_ref().map(|(_, ok, _)| *ok).unwrap_or(false) && app.cargo_running.is_none();
+            if app.cargo_running.is_none() && row + 1 == y0 + mh && col >= x0 && col < x0 + mw { if let Some((c, _, out)) = app.cargo_output.clone() { let can_fix = !ok && crate::autofix::repair_cargo_error(&out, &c).is_some(); let items = crate::modals::cargo_bottom_buttons(&c, ok, can_fix); let tw_b: usize = items.iter().map(|(_, l)| l.chars().count()).sum::<usize>() + items.len().saturating_sub(1) * 3; let mut cx = x0 + (mw.saturating_sub(tw_b as u16)) / 2; for (i, (act, lbl)) in items.iter().enumerate() { if i > 0 { cx += 3; } let bw = lbl.chars().count() as u16; if col >= cx && col < cx + bw { match act { 'c' => app.copy_cargo_output(), 'b' => { app.cargo_output = None; } 'r' if ok => app.execute_built_binary(false), 'p' if ok => app.execute_built_binary(true), 'u' if ok => { app.cargo_cursor = 2; app.run_selected_cargo(); } 'r' => app.launch_custom_cargo(c), 'a' => { app.try_autofix_cargo(); } _ => {} } break; } cx += bw; } } } else if !in_box(col, row, (x0, y0, mw, mh)) { if app.cargo_running.is_some() { app.confirm_cancel_cargo = true; } else { app.cancel_cargo(); } }
+            
+        } else {
+            let (mw, mh) = (56u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2);
+            if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; app.run_selected_cargo(); }
+            else if !in_box(col, row, (x0, y0, mw, mh)) { app.cargo_modal_open = false; }
+        }
+        return;
+    }
+    if app.todo_viewer_open { if let Some(idx) = list_modal_index(col, row, w, h, 86, 76, app.todo_items.len()) { app.todo_cursor = idx; app.todo_expanded = if app.todo_expanded == Some(idx) { None } else { Some(idx) }; } else if !in_box(col, row, mrect(86, 76, w, h)) { app.todo_viewer_open = false; app.todo_expanded = None; } return; }
+    if app.clip_viewer.is_some() { let (x0, y0, mw, mh) = mrect(76, 72, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.clip_viewer = None; } return; }
+    if row == 0 {
+        app.menu_open = None;
+        match top_item_at(col) { Some(0) => app.open_menu(0), Some(1) => app.open_menu(1), Some(2) => app.open_menu(2), Some(3) => app.open_git_dialog(), Some(4) => { app.config_modal = Some((0, 0)); } Some(5) => { app.confirm_quit = true; } _ => {} }
+        return;
+    }
+    if col < app.tree_pane_width(w) { app.active_pane = ActivePane::Tree; if row >= 2 && ((row - 2) as usize) < app.nodes.len() { let idx = (row - 2) as usize; if app.selected_index == idx { if app.open_selected_in_editor() { app.open_tui_editor = true; } } else { app.selected_index = idx; app.load_selected_preview(); } } }
+    else {
+        app.active_pane = ActivePane::Preview;
+        let tree_w = app.tree_pane_width(w);
+        if col > tree_w && row >= 2 && row + 2 < h {
+            let idx = app.preview_scroll + (row - 2) as usize;
+            app.preview_sel = Some((idx, idx));
+        }
+    }
+}
+

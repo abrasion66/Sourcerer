@@ -1,0 +1,292 @@
+use crate::app::{ActivePane, App};
+use crate::modals;
+use crate::theme::Theme;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::Frame;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SyntaxKind { Rust, Cargo, Toml, Markdown }
+
+fn style_segment<'a>(seg: &'a str, kind: SyntaxKind) -> Vec<Span<'a>> {
+    let tr = seg.trim_start();
+    if kind == SyntaxKind::Cargo {
+        if tr.starts_with("error") || seg.contains("error[") || seg.contains("ERREUR") { return vec![Span::styled(seg, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))]; }
+        if tr.starts_with("warning") { return vec![Span::styled(seg, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))]; }
+        if tr.starts_with("Compiling") || tr.starts_with("Checking") || tr.starts_with("Finished") || tr.starts_with("Running") { return vec![Span::styled(seg, Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))]; }
+        if tr.starts_with("-->") || tr.starts_with("help:") || tr.starts_with("note:") { return vec![Span::styled(seg, Style::default().fg(Color::Cyan))]; }
+        return vec![Span::styled(seg, Theme::code_text())];
+    }
+    if kind == SyntaxKind::Toml {
+        if tr.starts_with('#') { return vec![Span::styled(seg, Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC))]; }
+        if tr.starts_with('[') { return vec![Span::styled(seg, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))]; }
+        if let Some((k, v)) = seg.split_once('=') {
+            return vec![Span::styled(k, Style::default().fg(Color::Yellow)), Span::styled("=", Theme::line_number()), Span::styled(v, Style::default().fg(Color::LightGreen))];
+        }
+        return vec![Span::styled(seg, Theme::code_text())];
+    }
+    if kind == SyntaxKind::Markdown {
+        if tr == "---" || tr == "***" { return vec![Span::styled("──────────────────────────────────────────────────", Theme::border_inactive())]; }
+        if let Some(h) = tr.strip_prefix("# ") { return vec![Span::styled(h, Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::UNDERLINED))]; }
+        if let Some(h) = tr.strip_prefix("## ").or_else(|| tr.strip_prefix("### ")) { return vec![Span::styled(h, Style::default().fg(Color::White).add_modifier(Modifier::BOLD))]; }
+        if let Some(q) = tr.strip_prefix("> ") { return vec![Span::styled("  │ ", Theme::border_active()), Span::styled(q, Theme::code_text().add_modifier(Modifier::ITALIC))]; }
+        let mut out = Vec::new();
+        let ind = &seg[..seg.len() - tr.len()];
+        let rest = if let Some(r) = tr.strip_prefix("- ").or_else(|| tr.strip_prefix("* ")) {
+            out.push(Span::styled(format!("{ind}  • "), Theme::border_active()));
+            r
+        } else { seg };
+        for (i, part) in rest.split('`').enumerate() {
+            if part.is_empty() { continue; }
+            if i % 2 == 1 { out.push(Span::styled(format!(" {part} "), Style::default().fg(Color::LightCyan).bg(Color::Rgb(30, 34, 42)))); }
+            else {
+                for (j, bpart) in part.split("**").enumerate() {
+                    if bpart.is_empty() { continue; }
+                    if j % 2 == 1 { out.push(Span::styled(bpart, Style::default().fg(Color::White).add_modifier(Modifier::BOLD))); }
+                    else { out.push(Span::styled(bpart, Theme::code_text())); }
+                }
+            }
+        }
+        return if out.is_empty() { vec![Span::styled(seg, Theme::code_text())] } else { out };
+    }
+    if tr.starts_with("//") { return vec![Span::styled(seg, Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC))]; }
+    const KWS: &[&str] = &["fn", "pub", "let", "mut", "struct", "enum", "impl", "match", "if", "else", "for", "while", "loop", "use", "mod", "return", "self", "Self", "const", "static", "trait", "where", "as", "in", "ref", "true", "false", "Some", "None", "Ok", "Err"];
+    let (mut spans, mut in_str, mut tok_start, bytes, mut i) = (Vec::new(), false, 0, seg.as_bytes(), 0);
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            if in_str { spans.push(Span::styled(&seg[tok_start..=i], Style::default().fg(Color::LightGreen))); tok_start = i + 1; in_str = false; }
+            else { if tok_start < i { spans.push(Span::styled(&seg[tok_start..i], Theme::code_text())); } tok_start = i; in_str = true; }
+            i += 1; continue;
+        }
+        if !in_str && (b.is_ascii_alphanumeric() || b == b'_') {
+            if tok_start < i { spans.push(Span::styled(&seg[tok_start..i], Theme::code_text())); }
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') { i += 1; }
+            let word = &seg[start..i];
+            let st = if KWS.contains(&word) { Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD) }
+                else if word.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) { Style::default().fg(Color::Yellow) }
+                else if word.chars().all(|c| c.is_ascii_digit()) { Style::default().fg(Color::LightCyan) }
+                else { Theme::code_text() };
+            spans.push(Span::styled(word, st)); tok_start = i; continue;
+        }
+        i += 1;
+    }
+    if tok_start < seg.len() { spans.push(Span::styled(&seg[tok_start..], if in_str { Style::default().fg(Color::LightGreen) } else { Theme::code_text() })); }
+    spans
+}
+pub fn clean_display_line(s: &str) -> String { s.replace(char::from(9), "    ").chars().filter(|c| !c.is_control()).collect() }
+pub fn wrap_code_lines<'a>(lines: &'a [String], inner_width: usize, kind: SyntaxKind) -> Vec<Line<'a>> {
+    let w = lines.len().max(1).to_string().len();
+    let avail = inner_width.saturating_sub(w + 3).max(8);
+    let mut out = Vec::new();
+    for (idx, content) in lines.iter().enumerate() {
+        let ci: Vec<(usize, char)> = content.char_indices().collect();
+        if ci.len() <= avail {
+            let mut spans = vec![Span::styled(format!("{:>width$} | ", idx + 1, width = w), Theme::line_number())];
+            spans.extend(style_segment(content.as_str(), kind));
+            out.push(Line::from(spans)); continue;
+        }
+        let step = avail.saturating_sub(2).max(1);
+        let (mut pos, mut first) = (0, true);
+        while pos < ci.len() {
+            let rem = ci.len() - pos;
+            let is_last = rem <= avail.saturating_sub(1);
+            let take = if is_last { rem } else { step };
+            let b_start = ci.get(pos).map(|(b, _)| *b).unwrap_or(0);
+            let b_end = ci.get(pos + take).map(|(b, _)| *b).unwrap_or(content.len());
+            let gutter = if first { format!("{:>width$} | ", idx + 1, width = w) } else { format!("{:>width$} | ", ">", width = w) };
+            let mut spans = vec![Span::styled(gutter, if first { Theme::line_number() } else { Theme::border_active() })];
+            spans.extend(style_segment(&content[b_start..b_end], kind));
+            if !is_last { spans.push(Span::styled(" >", Theme::border_active())); }
+            out.push(Line::from(spans)); pos += take; first = false;
+        }
+    }
+    out
+}
+
+pub(crate) fn compute_diff_ops<'a>(old: &'a [String], new: &'a [String]) -> Vec<(u8, usize, &'a str)> {
+    let (n, m) = (old.len(), new.len());
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() { for j in (0..m).rev() { dp[i][j] = if old[i] == new[j] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) }; } }
+    let mut rows: Vec<(u8, usize, &'a str)> = Vec::with_capacity(n + m);
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if old[i] == new[j] { rows.push((0, j + 1, &new[j])); i += 1; j += 1; }
+        else if dp[i + 1][j] >= dp[i][j + 1] { rows.push((2, i + 1, &old[i])); i += 1; }
+        else { rows.push((1, j + 1, &new[j])); j += 1; }
+    }
+    while i < n { rows.push((2, i + 1, &old[i])); i += 1; }
+    while j < m { rows.push((1, j + 1, &new[j])); j += 1; }
+    rows
+}
+
+pub fn plain_diff_lines(old: &[String], new: &[String]) -> Vec<String> {
+    compute_diff_ops(old, new).into_iter().map(|(st, _, s)| match st { 2 => format!("- {s}"), 1 => format!("+ {s}"), _ => s.to_string() }).collect()
+}
+
+fn build_visual_diff<'a>(old: &'a [String], new: &'a [String], inner_w: usize, kind: SyntaxKind) -> Vec<Line<'a>> {
+    let (n, m) = (old.len(), new.len());
+    let rows = compute_diff_ops(old, new);
+    let nw = n.max(m).max(1).to_string().len();
+    let code_w = inner_w.saturating_sub(nw + 5).max(8);
+    let (del_bg, add_bg) = (Color::Rgb(60, 18, 18), Color::Rgb(16, 52, 24));
+    let mut out = Vec::with_capacity(rows.len());
+    for (st, lno, txt) in rows {
+        let bg = match st { 2 => Some(del_bg), 1 => Some(add_bg), _ => None };
+        let mut g_st = match st { 2 => Theme::err(), 1 => Theme::ok(), _ => Theme::line_number() };
+        if let Some(c) = bg { g_st = g_st.bg(c); }
+        let mk = match st { 2 => "-", 1 => "+", _ => " " };
+        let ci: Vec<(usize, char)> = txt.char_indices().collect();
+        let take = ci.get(code_w).map(|(b, _)| *b).unwrap_or(txt.len());
+        let slice = &txt[..take];
+        let mut spans = vec![Span::styled(format!("{lno:>nw$} {mk} │ "), g_st)];
+        if st == 2 { spans.push(Span::styled(slice, Style::default().fg(Color::Rgb(255, 150, 150)).bg(del_bg))); }
+        else { let mut segs = style_segment(slice, kind); if let Some(c) = bg { for sp in &mut segs { sp.style = sp.style.bg(c); } } spans.extend(segs); }
+        out.push(Line::from(spans));
+    }
+    out
+}
+
+pub fn render(frame: &mut Frame, app: &App) {
+    let main = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)]).split(frame.area());
+    render_top_menu(frame, app, main[0]);
+    let tw = app.tree_pane_width(frame.area().width);
+    let panes = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(tw), Constraint::Min(10)]).split(main[1]);
+    let b_tree = if app.active_pane == ActivePane::Tree { Theme::border_active() } else { Theme::border_inactive() };
+    let ext_w = app.ext_col_width();
+    let items: Vec<ListItem> = app.nodes.iter().map(|n| {
+        let is_main = !n.is_dir && n.name.starts_with("main.");
+        let mod_st = if n.is_dir { None } else { app.modified_files.get(&n.path).copied() };
+        let mut st = if n.is_dir { Theme::tree_dir() } else { Theme::tree_file() };
+        if is_main || mod_st.is_some() { st = st.add_modifier(Modifier::BOLD); }
+        if mod_st == Some(1) { st = st.add_modifier(Modifier::CROSSED_OUT); }
+        let ext_st = match n.ext.as_str() {
+            "rs" => Style::default().fg(Color::Yellow),
+            "toml" | "lock" => Style::default().fg(Color::Cyan),
+            "md" => Style::default().fg(Color::LightBlue),
+            _ => Theme::line_number(),
+        };
+        let p_st = match mod_st {
+            Some(0) => Theme::ok(),
+            Some(1) => Theme::warn(),
+            Some(2) => Theme::err(),
+            _ if is_main => Theme::line_number().add_modifier(Modifier::BOLD),
+            _ => Theme::line_number(),
+        };
+        let ext_col = format!("{:<w$} ", n.ext, w = ext_w);
+        let lbl = if n.is_dir { format!("{}/", n.stem) } else { n.stem.clone() };
+        ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)]))
+    }).collect();
+    let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.selected_index)); }
+    frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" Projet ({}) ", app.root_dir.display())).borders(Borders::ALL).border_style(b_tree)).highlight_style(Theme::tree_selected()), panes[0], &mut ls);
+
+    let b_prev = if app.active_pane == ActivePane::Preview { Theme::border_active() } else { Theme::border_inactive() };
+    let kind = if app.preview_title.ends_with(".md") { SyntaxKind::Markdown } else if app.preview_title.ends_with(".toml") || app.preview_title.ends_with(".lock") { SyntaxKind::Toml } else { SyntaxKind::Rust };
+    let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
+    let wrapped = if let Some(old_lines) = cur_path.and_then(|cp| app.file_diffs.get(cp)) { build_visual_diff(old_lines, &app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) } else { wrap_code_lines(&app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) };
+    let sel_rng = app.preview_sel.map(|(a, b)| (a.min(b), a.max(b)));
+    let ph = panes[1].height.saturating_sub(2) as usize; let p_skip = app.preview_scroll.min(wrapped.len().saturating_sub(ph)); let visible: Vec<Line> = wrapped.into_iter().enumerate().skip(p_skip).take(ph).map(|(idx, mut ln)| { if let Some((lo, hi)) = sel_rng { if idx >= lo && idx <= hi { for sp in &mut ln.spans { sp.style = sp.style.bg(Color::Rgb(25, 65, 95)); } } } ln }).collect();
+    frame.render_widget(Paragraph::new(visible).block(Block::default().title(format!(" {} ", app.preview_title)).borders(Borders::ALL).border_style(b_prev)), panes[1]);
+
+    if let Some(m) = app.menu_open { render_dropdown(frame, app, m, app.menu_item); }
+    if app.export_modal_open { modals::render_export_popup(frame, app); }
+    if let Some((cat, row)) = app.config_modal { modals::render_config_popup(frame, app, cat, row); }
+    if let Some((row, ed, ref txt, cur)) = app.git_dialog { modals::render_git_dialog(frame, app, row, ed, txt, cur); }
+    if let Some((ref rows, cur, col)) = app.crates_modal { crate::crates_upd::render_popup(frame, rows, cur, col, app.crates_rx.is_some(), app.tick); }
+    if let Some((ref d, ref items, cur)) = app.dir_picker { modals::render_dir_picker(frame, d, items, cur); }
+    if let Some((ref ts, ref proj, ref suffix, cursor, ref ext)) = app.archive_modal { modals::render_archive_popup(frame, app, ts, proj, suffix, cursor, ext); }
+    if app.cargo_modal_open { modals::render_cargo_popup(frame, app); }
+    if app.log_viewer_open { modals::render_log_popup(frame, app); }
+    if app.show_help { modals::render_help_popup(frame); }
+    if app.confirm_quit { modals::render_quit_popup(frame); }
+    if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c); } }
+    if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
+    if let Some(tab) = app.clip_viewer { modals::render_clip_popup(frame, app, tab); }
+    if app.todo_viewer_open { modals::render_todo_popup(frame, app); }
+    render_bottom_bar(frame, app, main[2]);
+    if let Some((_, ref cmd)) = app.pending_cmd { modals::render_init_cmd_popup(frame, cmd); }
+}
+
+fn render_bottom_bar(frame: &mut Frame, app: &App, area: Rect) {
+    let hints = " [Ctrl+D] Diff ";
+    let pad = (area.width as usize).saturating_sub(app.last_archive_info.chars().count() + hints.chars().count());
+    let line = Line::from(vec![Span::styled(&app.last_archive_info, Theme::status_bar()), Span::styled(" ".repeat(pad), Theme::status_bar()), Span::styled(hints, Theme::tree_dir())]);
+    frame.render_widget(Paragraph::new(line).style(Theme::status_bar()), area);
+}
+
+fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
+    let sty = |active: bool, idx: usize| if active || app.hovered_top == Some(idx) { Theme::tree_selected() } else { Theme::status_bar() };
+    let err = app.status_message.contains('✗') || app.status_message.contains("ERREUR") || app.status_message.contains('⚠');
+    let dup = app.status_message.contains("DOUBLON") || app.status_message.contains('ℹ');
+    let mut bar_spans = vec![
+        Span::styled(" [T]ools ", sty(app.menu_open == Some(0), 0)),
+        Span::styled(" [A]ffichage ", sty(app.menu_open == Some(1), 1)),
+        Span::styled(" [P]rojets ", sty(app.menu_open == Some(2), 2)),
+        Span::styled(" [G]itHub ", sty(app.git_dialog.is_some(), 3)),
+        Span::styled(" [C]onfig ", sty(app.config_modal.is_some(), 4)),
+        Span::styled(" [Q]uitter ", sty(app.confirm_quit, 5)),
+        Span::styled(" | ", Theme::status_bar()),
+    ];
+    let msg = app.status_message.as_str();
+    if let Some(rest) = msg.strip_prefix('#') {
+        let (id_part, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+        let log_hit = id_part.parse::<usize>().ok().and_then(|id| app.cmd_logs.iter().find(|l| l.id == id));
+        let badge_col = match log_hit {
+            Some(l) if l.duplicate => Color::Blue,
+            Some(l) if l.restored => Color::Magenta,
+            Some(l) if !l.ok => Color::Red,
+            Some(l) if l.sanitized => Color::Yellow,
+            Some(_) => Color::Rgb(50, 225, 90),
+            None if err => Color::Red,
+            None if dup => Color::Blue,
+            None => Color::Rgb(50, 225, 90),
+        };
+        bar_spans.push(Span::styled(format!(" #{id_part} "), Style::default().fg(Color::Black).bg(badge_col).add_modifier(Modifier::BOLD)));
+        bar_spans.push(Span::styled(format!(" {tail} "), Theme::status_bar()));
+    } else {
+        let st_sty = if err { Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD) } else if dup { Style::default().fg(Color::White).bg(Color::Blue).add_modifier(Modifier::BOLD) } else { Theme::status_bar() };
+        bar_spans.push(Span::styled(format!("{msg} "), st_sty));
+    }
+    let bar = Line::from(bar_spans);
+    frame.render_widget(Paragraph::new(bar).style(Theme::status_bar()), area);
+}
+
+fn render_dropdown(frame: &mut Frame, app: &App, menu_idx: usize, selected: usize) {
+    let (x, _, width) = crate::input::dropdown_bounds(app, menu_idx);
+    let owned: Vec<String> = if menu_idx == 2 {
+        let ps = app.projects_cache.clone();
+        if ps.is_empty() { vec!["(Aucun projet Cargo)".into()] }
+        else { ps.into_iter().map(|(n, p)| format!("{} {n}", if p == app.root_dir { "●" } else { " " })).collect() }
+    } else { App::menu_items(menu_idx).iter().map(|s| s.to_string()).collect() };
+    let area = Rect::new(x, 1, width.min(frame.area().width.saturating_sub(x)), (owned.len() as u16 + 2).min(frame.area().height.saturating_sub(1)));
+    frame.render_widget(Clear, area);
+    let list_items: Vec<ListItem> = owned.iter().map(|lbl| ListItem::new(Line::from(format!(" {lbl} ")))).collect();
+    let mut ls = ListState::default(); ls.select(Some(selected));
+    frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
+}
+
+pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    let v = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage((100 - percent_y) / 2), Constraint::Percentage(percent_y), Constraint::Percentage((100 - percent_y) / 2)]).split(r);
+    Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage((100 - percent_x) / 2), Constraint::Percentage(percent_x), Constraint::Percentage((100 - percent_x) / 2)]).split(v[1])[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{style_segment, SyntaxKind};
+
+    #[test]
+    fn test_markdown_and_toml_styling() {
+        let h1 = style_segment("# Titre Principal", SyntaxKind::Markdown);
+        assert_eq!(h1[0].content, "Titre Principal");
+
+        let sep = style_segment("---", SyntaxKind::Markdown);
+        assert!(sep[0].content.starts_with("───"));
+
+        let kv = style_segment(r#"version = "0.1.0""#, SyntaxKind::Toml);
+        assert_eq!(kv.len(), 3);
+        assert_eq!(kv[0].content, "version ");
+    }
+}

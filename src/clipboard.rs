@@ -1,0 +1,116 @@
+use arboard::{Clipboard, GetExtLinux, LinuxClipboardKind};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::{fs, thread, time::Duration};
+
+#[derive(Debug, Clone)]
+pub enum ClipEvent { ValidCommand { hash: u64, cmd: String }, CommitTag { hash: u64, msg: String }, Incomplete { hash: u64 } }
+
+fn xdg_dir(env_key: &str, fallback_sub: &str) -> PathBuf {
+    std::env::var_os(env_key).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback_sub))).unwrap_or_else(std::env::temp_dir)
+}
+
+fn state_file() -> PathBuf { xdg_dir("XDG_CACHE_HOME", ".cache").join("sourcerer_last_hash") }
+pub fn cache_dir() -> PathBuf { let d = xdg_dir("XDG_CACHE_HOME", ".cache").join("sourcerer"); let _ = fs::create_dir_all(&d); d }
+pub fn config_path() -> PathBuf { let d = xdg_dir("XDG_CONFIG_HOME", ".config").join("sourcerer"); let _ = fs::create_dir_all(&d); d.join("config.toml") }
+
+pub fn load_saved_hash() -> u64 { fs::read_to_string(state_file()).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0) }
+pub fn save_hash(hash: u64) { if let Some(p) = state_file().parent() { let _ = fs::create_dir_all(p); } let _ = fs::write(state_file(), hash.to_string()); }
+static LAST_SELF_HASH: AtomicU64 = AtomicU64::new(0);
+pub fn hash_str(s: &str) -> u64 { let mut h = DefaultHasher::new(); s.hash(&mut h); h.finish() }
+
+fn get_clipboard_text(primary: bool) -> Option<String> {
+    let args: &[&str] = if primary { &["--no-newline", "--primary"] } else { &["--no-newline"] };
+    if let Ok(out) = Command::new("wl-paste").args(args).output() { if out.status.success() { return Some(String::from_utf8_lossy(&out.stdout).into_owned()); } }
+    let mut cb = Clipboard::new().ok()?;
+    if primary { cb.get().clipboard(LinuxClipboardKind::Primary).text().ok() } else { cb.get_text().ok() }
+}
+
+pub fn read_both() -> (String, String) {
+    (get_clipboard_text(false).filter(|s| !s.is_empty()).unwrap_or_else(|| "(Vide)".into()),
+     get_clipboard_text(true).filter(|s| !s.is_empty()).unwrap_or_else(|| "(Vide)".into()))
+}
+
+pub fn spawn_watcher() -> Receiver<ClipEvent> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let saved = load_saved_hash();
+        let (mut last_clip, mut last_prim) = (saved, saved);
+        loop {
+            for (primary, last_h) in [(false, &mut last_clip), (true, &mut last_prim)] {
+                if let Some(txt) = get_clipboard_text(primary) {
+                    let h = hash_str(&txt);
+                    if h != *last_h && h != LAST_SELF_HASH.load(Ordering::Relaxed) && !txt.trim().is_empty() {
+                        *last_h = h;
+                        let clean_txt = txt.replace(char::from(13), "").replace(char::from(160), " ");
+                        let tr = clean_txt.trim();
+                        if tr.starts_with("TODO:") && !tr.contains(char::from(10)) {
+                            if let Some(body) = tr.strip_suffix("# BIP") {
+                                let msg = body.strip_prefix("TODO:").unwrap_or("").trim();
+                                if !msg.is_empty() { let _ = tx.send(ClipEvent::CommitTag { hash: h, msg: msg.into() }); }
+                            } else { let _ = tx.send(ClipEvent::Incomplete { hash: h }); }
+                        } else if let Some(start) = tr.find("BIP FORCE #").or_else(|| tr.find("BIP #")).or_else(|| tr.find("cls;")) {
+                            let c = tr[start..].trim();
+                            let _ = tx.send(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into() } } else { ClipEvent::Incomplete { hash: h } });
+                        }
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(350));
+        }
+    });
+    rx
+}
+
+fn run_wl_copy(args: &[&str], data: &[u8]) {
+    if let Ok(mut child) = Command::new("wl-copy").args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        if let Some(mut stdin) = child.stdin.take() { let _ = stdin.write_all(data); }
+        std::thread::spawn(move || { let _ = child.wait(); });
+    }
+}
+pub fn write_primary(text: &str) {
+    LAST_SELF_HASH.store(hash_str(text), Ordering::Relaxed);
+    run_wl_copy(&["--primary", "--trim-newline"], text.as_bytes());
+}
+pub fn write_both(text: &str) {
+    write_primary(text);
+    run_wl_copy(&["--trim-newline"], text.as_bytes());
+}
+pub fn write_file_uri(path: &std::path::Path) { run_wl_copy(&["--type", "text/uri-list"], format!("file://{}", path.display()).as_bytes()); }
+pub fn default_archive_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Documents") }
+pub fn default_projects_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("GITHUB") }
+pub fn save_config(sound: u8, fmt: &str, lvl: u8, dir: &std::path::Path, pdir: &std::path::Path, edir: &std::path::Path, verbose: [u8; 4], gh_user: &str) {
+    let _ = fs::write(config_path(), format!("[sound]
+mode = {sound}
+[archive]
+format = {fmt}
+level = {lvl}
+dir = {}
+projects_dir = {}
+export_dir = {}
+[cargo]
+verbose = {}_{}_{}_{}
+[github]
+user = {gh_user}
+", dir.display(), pdir.display(), edir.display(), verbose[0], verbose[1], verbose[2], verbose[3]));
+}
+pub fn load_config() -> (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String) {
+    let raw = fs::read_to_string(config_path()).unwrap_or_default();
+    let get = |k: &str| raw.lines().find_map(|l| l.trim().strip_prefix(k).and_then(|r| r.trim().strip_prefix(char::from(61))).map(|v| v.trim().to_string()));
+    let sound = get("mode").and_then(|v| v.parse().ok()).filter(|&m| m <= 3).unwrap_or(3);
+    let fmt = get("format").filter(|v| v == "7z" || v == "zip").unwrap_or_else(|| "7z".into());
+    let lvl = get("level").and_then(|v| v.parse().ok()).filter(|&l| l <= 2).unwrap_or(1);
+    let dir = get("dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_archive_dir);
+    let pdir = get("projects_dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_projects_dir);
+    let vb = get("verbose").map(|s| { let p: Vec<u8> = s.split(char::from(95)).filter_map(|x| x.parse().ok()).map(|x: u8| x.min(2)).collect(); [p.first().copied().unwrap_or(1), p.get(1).copied().unwrap_or(1), p.get(2).copied().unwrap_or(1), p.get(3).copied().unwrap_or(1)] }).unwrap_or([1, 1, 1, 1]);
+    let edir = get("export_dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_archive_dir);
+    (sound, fmt, lvl, dir, pdir, edir, vb, get("user").unwrap_or_default())
+}
+pub fn save_lines(kind: &str, proj: &str, list: &[String]) { let _ = fs::write(cache_dir().join(format!("{kind}_{proj}.log")), list.join("
+")); }
+pub fn load_lines(kind: &str, proj: &str) -> Vec<String> { fs::read_to_string(cache_dir().join(format!("{kind}_{proj}.log"))).map(|s| s.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect()).unwrap_or_default() }

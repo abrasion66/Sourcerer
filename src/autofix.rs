@@ -1,0 +1,239 @@
+pub fn fix_command(cmd: &str) -> Result<(String, Vec<String>), String> {
+    let mut out = cmd.to_string();
+    let mut notes: Vec<String> = Vec::new();
+    let mut fixed_lines = Vec::new();
+    let mut converted_export = false;
+    for line in out.lines() {
+        let tr = line.trim_start();
+        if let Some(rest) = tr.strip_prefix("export ") {
+            if let Some((k, v)) = rest.split_once(char::from(61)) {
+                let indent = &line[..line.len() - tr.len()];
+                fixed_lines.push(format!("{indent}set -x {} {}", k.trim(), v.trim()));
+                converted_export = true;
+                continue;
+            }
+        }
+        fixed_lines.push(line.to_string());
+    }
+    if converted_export {
+        out = fixed_lines.join(std::str::from_utf8(&[10]).unwrap_or(""));
+        notes.push("Conversion syntaxe fish : export -> set -x".into());
+    }
+    if let Some(rest) = out.trim_start().strip_prefix("RUST_BACKTRACE=") {
+        out = format!("env RUST_BACKTRACE={rest}");
+        notes.push("Conversion syntaxe fish : env RUST_BACKTRACE=...".into());
+    }
+    if out.contains("python3 -c '") && (out.contains("os.") || out.contains("sys.")) && !out.contains("import os") {
+        out = out.replacen("python3 -c '", "python3 -c 'import os, sys; ", 1);
+        notes.push("Ajout automatique de import os, sys".into());
+    }
+    if out.contains("python3 -c") && out.contains(r#""""#) && out.contains(r#"\""#) {
+        let mut res = String::with_capacity(out.len() + 16);
+        for (i, seg) in out.split(r#""""#).enumerate() {
+            if i > 0 { res.push_str(r#""""#); }
+            if i % 2 == 1 { res.push_str(&seg.replace(r#"\""#, r#"\\\""#)); } else { res.push_str(seg); }
+        }
+        if res != out { out = res; notes.push("Échappement guillemets dans docstring Python".into()); }
+    }
+    if out.contains("python3 -c") && out.contains("\\u{") { out = out.replace("\\u{", "\\x"); notes.push("Échappement unicode Python (\\u{...})".into()); }
+    if !out.contains("python3 -c") && out.contains("$(") {
+        out = out.replace("$(", "(");
+        notes.push("Conversion syntaxe fish : $(...) -> (...)".into());
+    }
+    for var in ["p", "path", "f", "file", "pc", "pm", "pk", "pe", "pa"] {
+        let pat = format!("open({var}, \"w\").write(open({var}).read()");
+        if out.contains(&pat) {
+            let rep = format!("_t = open({var}).read(); open({var}, \"w\").write(_t");
+            out = out.replace(&pat, &rep);
+            notes.push(format!("Protection lecture avant écriture ({var})"));
+        }
+    }
+    let q = char::from(34);
+    let bad_nl = format!("replace(char::from(10), {q}\n{q})");
+    if out.contains(&bad_nl) {
+        let good_nl = format!("replace(char::from(10), {q}\\n{q})");
+        out = out.replace(&bad_nl, &good_nl);
+        notes.push("Échappement saut de ligne TSV (\n)".into());
+    }
+    if let Some(idx) = out.find("python3 -c '") {
+        let start = idx + "python3 -c '".len();
+        let Some(end_rel) = out[start..].rfind('\'') else {
+            return Err("Bloc python3 tronqué (guillemet fermant manquant)".into());
+        };
+        let body = &out[start..start + end_rel];
+        let (mut fixed, chars, mut i) = (String::with_capacity(body.len() + 16), body.chars().collect::<Vec<_>>(), 0);
+        while i < chars.len() {
+            if chars[i] == char::from(92) && i + 1 < chars.len() { fixed.push(chars[i]); fixed.push(chars[i + 1]); i += 2; continue; }
+            if chars[i] == '\'' { fixed.push(char::from(92)); }
+            fixed.push(chars[i]); i += 1;
+        }
+        if fixed != body {
+            out = format!("{}{}{}", &out[..start], fixed, &out[start + end_rel..]);
+            notes.push("Échappement apostrophes internes dans python3 -c".into());
+        }
+    }
+    Ok((out, notes))
+}
+
+fn sh_sq(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
+fn py_dq(s: &str) -> String { s.replace(char::from(92), "\\\\").replace(char::from(34), "\\\"").replace(char::from(39), "\\x27") }
+
+pub fn repair_failed_cmd(detail: &str, project_bin: &str) -> Option<(String, String)> {
+    let cmd = crate::reverse::extract_cmd(detail);
+    if cmd.is_empty() { return None; }
+    if detail.contains("Text file busy") {
+        return Some((format!("pkill -9 -x {}; {cmd}", sh_sq(project_bin)), "Arrêt processus verrouillant le binaire".into()));
+    }
+    if detail.contains("FileNotFoundError") || detail.contains("No such file or directory") {
+        for tok in cmd.split(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | '.' | '_' | '-')) {
+            if let Some((dir, _)) = tok.rsplit_once('/') {
+                if !dir.is_empty() && !dir.starts_with("http") {
+                    return Some((format!("mkdir -p {}; {cmd}", sh_sq(dir)), format!("Création dossier parent manquant ({dir})")));
+                }
+            }
+        }
+    }
+    if let Ok((fixed, notes)) = fix_command(&cmd) {
+        if fixed != cmd {
+            return Some((fixed, notes.join(" | ")));
+        }
+    }
+    None
+}
+
+pub fn repair_cargo_error(output: &str, orig_cmd: &str) -> Option<(String, String)> {
+    let (mut cur_file, mut cur_line, mut cur_col, mut in_imp, q) = (None::<String>, None::<usize>, None::<usize>, false, char::from(34));
+    for line in output.lines() {
+        let tr = line.trim();
+        if let Some(rest) = tr.strip_prefix("--> ") {
+            let mut parts = rest.split(':');
+            cur_file = parts.next().map(|s| s.trim().into());
+            cur_line = parts.next().and_then(|s| s.trim().parse().ok());
+            cur_col = parts.next().and_then(|s| s.trim().parse().ok());
+            in_imp = false;
+        } else if tr.starts_with("help: consider importing") {
+            in_imp = true;
+        } else if in_imp {
+            if let Some((_, imp)) = tr.split_once("+ ") {
+                let ic = imp.trim().trim_end_matches(';');
+                if ic.starts_with("use ") {
+                    if let Some(ref f) = cur_file {
+                        let fs = py_dq(f); let cmd = format!("python3 -c 'p = {q}{fs}{q}; t = open(p).read(); u = {q}{ic};{q}; open(p, {q}w{q}).write(u + chr(10) + t if u not in t else t)' && {orig_cmd}");
+                        return Some((cmd, format!("Ajout de `{ic};` dans {f}")));
+                    }
+                }
+            }
+            if tr.is_empty() || tr.starts_with("error") { in_imp = false; }
+        } else if tr.starts_with("help: consider annotating") && tr.contains("#[derive(") {
+            if let (Some(ref f), Some(ln), Some(d_start)) = (&cur_file, cur_line, tr.find("#[derive(")) {
+                let drv = tr[d_start..].trim().trim_end_matches('.');
+                let idx = ln.saturating_sub(1);
+                let fs = py_dq(f); let cmd = format!("python3 -c 'p = {q}{fs}{q}; ls = open(p).read().splitlines(); i = {idx}; ls.insert(i, {q}{drv}{q}); open(p, {q}w{q}).write(chr(10).join(ls) + chr(10))' && {orig_cmd}");
+                return Some((cmd, format!("Ajout de {drv} dans {f}:{ln}")));
+            }
+        } else if tr.contains("consider changing this to be mutable") || tr.contains("consider making this binding mutable") {
+            if let (Some(ref f), Some(ln), Some(col)) = (&cur_file, cur_line, cur_col) {
+                let (li, ci) = (ln.saturating_sub(1), col.saturating_sub(1));
+                let fs = py_dq(f); let cmd = format!("python3 -c 'p = {q}{fs}{q}; ls = open(p).read().splitlines(); l = ls[{li}]; ls[{li}] = l[:{ci}] + {q}mut {q} + l[{ci}:]; open(p, {q}w{q}).write(chr(10).join(ls) + chr(10))' && {orig_cmd}");
+                return Some((cmd, format!("Ajout de `mut` dans {f}:{ln}:{col}")));
+            }
+        }
+    }
+    if output.contains("failed to parse lock file") || output.contains("corrupt") {
+        return Some((format!("cargo clean && {orig_cmd}"), "Nettoyage du cache target/ corrompu".into()));
+    }
+    if output.contains("unused import") || output.contains("unused variable") || output.contains("never used") || output.contains("help: remove") {
+        return Some((format!("cargo fix --allow-dirty --allow-staged && {orig_cmd}"), "Nettoyage automatique via cargo fix".into()));
+    }
+    if output.contains("Cargo.lock") && (output.contains("needs to be updated") || output.contains("locked")) {
+        return Some((format!("cargo update && {orig_cmd}"), "Mise à jour de Cargo.lock".into()));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fix_command;
+
+    #[test]
+    fn test_fish_conversions() {
+        let (c1, n1) = fix_command("export FOO=bar").unwrap();
+        assert_eq!(c1, "set -x FOO bar");
+        assert!(!n1.is_empty());
+        let (c2, n2) = fix_command("echo $(date)").unwrap();
+        assert_eq!(c2, "echo (date)");
+        assert!(!n2.is_empty());
+    }
+
+    #[test]
+    fn test_read_before_write_guard() {
+        let cmd = r#"python3 -c 'p = "a.rs"; open(p, "w").write(open(p).read())'"#;
+        let (fixed, notes) = fix_command(cmd).unwrap();
+        assert!(fixed.contains("_t = open(p).read()"));
+        assert!(!notes.is_empty());
+    }
+
+    #[test]
+    fn test_cargo_auto_import() {
+        let sample = r#"error[E0433]: failed to resolve
+ --> src/foo.rs:10:5
+help: consider importing this struct
+ 1 + use std::path::PathBuf;"#;
+        let (cmd, reason) = super::repair_cargo_error(sample, "cargo check").unwrap();
+        assert!(cmd.contains("src/foo.rs") && cmd.contains("use std::path::PathBuf;"));
+        assert!(reason.contains("src/foo.rs"));
+    }
+
+    #[test]
+    fn test_cargo_auto_derive() {
+        let sample = r#"error[E0277]: `Foo` doesn't implement `Debug`
+ --> src/bar.rs:12:1
+help: consider annotating `Foo` with `#[derive(Debug)]`"#;
+        let (cmd, reason) = super::repair_cargo_error(sample, "cargo check").unwrap();
+        assert!(cmd.contains("src/bar.rs") && cmd.contains("#[derive(Debug)]"));
+        assert!(reason.contains("src/bar.rs:12"));
+    }
+
+    #[test]
+    fn test_extra_autofixes() {
+        let (c, n) = super::fix_command(r#"python3 -c 'os.makedirs("a/b")'"#).unwrap();
+        assert!(c.contains("import os, sys;") && !n.is_empty());
+        let sample = r#"error[E0596]: cannot borrow `x` as mutable
+ --> src/lib.rs:5:9
+help: consider changing this to be mutable"#;
+        let (cmd, reason) = super::repair_cargo_error(sample, "cargo check").unwrap();
+        assert!(cmd.contains("src/lib.rs") && reason.contains("5:9"));
+    }
+    #[test]
+    fn test_unicode_and_cargo_repairs() {
+        let (c, n) = super::fix_command("python3 -c 's = \"\\u{1b}[0m\"'").unwrap();
+        assert!(c.contains("\\x1b}") && !n.is_empty());
+        let (c_lock, _) = super::repair_cargo_error("error: Cargo.lock needs to be updated", "cargo check").unwrap();
+        assert_eq!(c_lock, "cargo update && cargo check");
+        let (c_clean, _) = super::repair_cargo_error("failed to parse lock file", "cargo build").unwrap();
+        assert_eq!(c_clean, "cargo clean && cargo build");
+    }
+    #[test]
+    fn test_python_docstring_escaped_quote() {
+        let cmd = r#"python3 -c 's = """let x = \"hi\";"""'"#;
+        let (fixed, notes) = super::fix_command(cmd).unwrap();
+        assert!(fixed.contains(r#"\\\"hi\\\""#) && !notes.is_empty());
+    }
+    #[test]
+    fn test_quad_quote_not_treated_as_docstring() {
+        let cmd = "python3 -c 'x = [(\"\", \"a\")]'";
+        let (fixed, notes) = fix_command(cmd).unwrap();
+        assert_eq!(fixed, cmd);
+        assert!(notes.is_empty());
+    }
+    #[test]
+    fn test_shell_path_escaping() {
+        assert_eq!(super::sh_sq("my app"), "'my app'");
+        let sample = "error[E0433]: failed to resolve
+ --> src/my'file.rs:1:1
+help: consider importing this struct
+ 1 + use std::fs;";
+        let (cmd, _) = super::repair_cargo_error(sample, "cargo check").unwrap();
+        assert!(cmd.contains("src/my\x27file.rs"));
+    }
+}
