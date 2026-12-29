@@ -13,7 +13,7 @@ pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
                 app.preview_sel = Some(match app.preview_sel { Some((s, _)) => (s, idx), None => (idx, idx) });
             }
         }
-        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None;
+        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None; app.git_hold = None;
             if let Some((a, b)) = app.preview_sel {
                 let (lo, hi) = (a.min(b), a.max(b));
                 let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
@@ -75,7 +75,7 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
         if let Some(m_idx) = app.menu_open {
             match app.hovered_top {
                 Some(i @ 0..=2) if m_idx != i => app.open_menu(i),
-                Some(3..=5) | None => { app.menu_open = None; }
+                Some(3..=4) | None => { app.menu_open = None; }
                 _ => {}
             }
         }
@@ -105,6 +105,7 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
     if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect(58, 36, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_cargo(); } else { app.confirm_cancel_cargo = false; } return; }
     if app.confirm_quit { app.confirm_quit = false; return; }
     if app.confirm_delete.is_some() { app.confirm_delete = None; return; }
+    if app.destroy_project_modal.is_some() { if !in_box(col, row, mrect(62, 42, w, h)) { app.destroy_project_modal = None; } return; }
     if app.show_help { app.show_help = false; return; }
     if app.pending_cmd.is_some() {
         let (x0, y0, mw, mh) = crate::modals::init_cmd_box(w, h);
@@ -170,7 +171,7 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
                         if col < rx_mid { app.export_commits_to_ram(); }
                         else { app.git_hold = Some((GitTab::Commit, std::time::Instant::now())); }
                         return;
-                    } else if row >= y0 + 1 && col >= x0 + mw.saturating_sub(6) {
+                    } else if row > y0 && col >= x0 + mw.saturating_sub(6) {
                         if let Some(&(idx, true)) = cv.row_map.get((row - (y0 + 1)) as usize) {
                             app.commit_cursor = idx;
                             app.remove_saved_commit();
@@ -190,7 +191,7 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
         else if !app.archive_list.is_empty() && row >= y0 + 8 && row < y0 + 8 + lh { let skip = app.archive_cursor.saturating_sub((lh as usize).saturating_sub(1)); let idx = skip + (row - (y0 + 8)) as usize; if idx < app.archive_list.len() { app.archive_cursor = idx; if col >= x0 + mw.saturating_sub(7) { app.delete_selected_archive(); } } }
         return;
     }
-    if app.export_modal_open { if let Some(idx) = list_modal_index(col, row, w, h, 66, 74, app.nodes.len()) { app.export_cursor = idx; app.toggle_export_check(idx); } else if !in_box(col, row, mrect(66, 74, w, h)) { app.export_modal_open = false; } return; }
+    if app.export_modal_open { let (x0, y0, mw, mh) = mrect(66, 74, w, h); if row + 1 == y0 + mh && col >= x0 && col < x0 + mw { app.include_directives = !app.include_directives; } else if let Some(idx) = list_modal_index(col, row, w, h, 66, 74, app.nodes.len()) { app.export_cursor = idx; app.toggle_export_check(idx); } else if !in_box(col, row, (x0, y0, mw, mh)) { app.export_modal_open = false; } return; }
     if app.log_viewer_open { if let Some(idx) = list_modal_index(col, row, w, h, 86, 76, app.cmd_logs.len()) { app.log_cursor = idx; app.toggle_log_expand(None); } else if !in_box(col, row, mrect(86, 76, w, h)) { app.log_viewer_open = false; app.log_expanded = None; app.log_scroll = 0; app.unseen_logs.clear(); } return; }
     if app.cargo_modal_open {
         if app.cargo_output.is_some() {
@@ -208,7 +209,7 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
     if app.clip_viewer.is_some() { let (x0, y0, mw, mh) = mrect(76, 72, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.clip_viewer = None; } return; }
     if row == 0 {
         app.menu_open = None;
-        match top_item_at(col) { Some(0) => app.open_menu(0), Some(1) => app.open_menu(1), Some(2) => app.open_menu(2), Some(3) => app.open_git_dialog(), Some(4) => { app.config_modal = Some((0, 0)); } Some(5) => { app.confirm_quit = true; } _ => {} }
+        match top_item_at(col) { Some(0) => app.open_menu(0), Some(1) => app.open_menu(1), Some(2) => app.open_menu(2), Some(3) => { app.config_modal = Some((0, 0)); } Some(4) => { app.confirm_quit = true; } _ => {} }
         return;
     }
     if col < app.tree_pane_width(w) { app.active_pane = ActivePane::Tree; if row >= 2 && ((row - 2) as usize) < app.nodes.len() { let idx = (row - 2) as usize; if app.selected_index == idx { if app.open_selected_in_editor() { app.open_tui_editor = true; } } else { app.selected_index = idx; app.load_selected_preview(); } } }

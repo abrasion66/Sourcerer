@@ -155,3 +155,11 @@ pub fn recent_commits(root: &Path) -> Vec<(bool, String, String, String)> {
         Some((synced.contains(&h), h, dt, msg))
     }).collect()
 }
+
+pub fn preview_push(root: &Path) -> (String, Vec<String>) {
+    let br = Command::new("git").args(["branch", "--show-current"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
+    let out = Command::new("git").args(["log", "@{u}..HEAD", "--oneline"]).current_dir(root).output().ok().filter(|o| o.status.success()).or_else(|| Command::new("git").args(["log", "-n", "10", "--oneline"]).current_dir(root).output().ok());
+    let commits = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+    (br, commits)
+}
+

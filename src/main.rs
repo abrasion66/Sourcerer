@@ -86,7 +86,19 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
         if app.self_exec_now { app.self_exec_now = false; self_exec_sourcerer(&app.root_dir); }
         if app.open_tui_editor { app.open_tui_editor = false; if let Some(n) = app.nodes.get(app.selected_index) { let (_, cmd, _) = App::editor_fish_cmd(&n.path); restore_terminal(); let _ = Command::new("fish").args(["-c", &cmd]).status(); *term = init_terminal(); app.refresh_view(); } }
         if let Some(t0) = app.restore_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.restore_hold = None; app.git_hold = None; app.restore_selected_archive(); } }
-        if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None; match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => app.run_git_preset(crate::git::GitTab::Push), _ => {} } } }
+        if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None; match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => {
+            if let Some(msg) = app.saved_commits.first().cloned() {
+                app.saved_commits.clear();
+                crate::clipboard::save_lines("commits", &app.project_bin_name(), &app.saved_commits);
+                let _ = std::fs::remove_file(app.commit_txt_path());
+                app.git_dialog = None;
+                app.git_rx = Some(crate::git::spawn_git(app.root_dir.clone(), "git commit & push".into(), vec![
+                    vec!["add".into(), "-A".into()],
+                    vec!["commit".into(), "-m".into(), msg],
+                    vec!["push".into(), "-u".into(), "origin".into(), "HEAD".into()],
+                ]));
+            } else { app.run_git_preset(crate::git::GitTab::Push); }
+        } _ => {} } } }
 
         if let Some(ref rx) = app.git_rx {
             if let Ok((ok, lbl, out)) = rx.try_recv() {
@@ -127,19 +139,19 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             let mut finished = None;
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    CargoMsg::Unit => { app.cargo_units += 1; }
+                    CargoMsg::Unit => { app.cargo_units += 1; } CargoMsg::FinalPhase => { app.cargo_link_started.get_or_insert_with(std::time::Instant::now); }
                     CargoMsg::Line(l) => { if let Some((_, _, ref mut out)) = app.cargo_output { if !out.is_empty() { out.push(char::from(10)); } out.push_str(&l); } }
                     CargoMsg::Done(ok) => { finished = Some(ok); }
                 }
             }
             if let Some(ok) = finished {
-                let elapsed = app.cargo_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
+                let elapsed = app.cargo_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0); let link_elapsed = app.cargo_link_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
                 app.confirm_cancel_cargo = false;
                 if let Some(cmd) = app.cargo_running.take() {
                     if ok && (cmd.starts_with("cargo build") || cmd.starts_with("cargo run")) { app.modified_files.clear(); app.file_diffs.clear(); }
                     if ok && cmd.starts_with("cargo build") && elapsed > 0.05 {
                         let (_, loc) = estimation::count_rust_stats(&app.root_dir.join("src"));
-                        estimation::save_build_stat(&app.project_bin_name(), elapsed, loc, app.cargo_units);
+                        estimation::save_build_stat(&app.project_bin_name(), elapsed, loc, app.cargo_units, link_elapsed);
                     }
                     app.status_message = if ok { format!("✓ {cmd} terminé ({elapsed:.2}s)") } else { format!("✗ {cmd} en erreur") };
                     play_alert_sound(app.sound_mode, !ok);

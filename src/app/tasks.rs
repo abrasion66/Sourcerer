@@ -26,13 +26,19 @@ impl App {
         self.status_message = format!("✓ Todo ajouté (F5) : {msg}");
     }
     pub fn promote_todo_to_commit(&mut self) {
+        if !self.saved_commits.is_empty() {
+            self.status_message = "⚠ Un commit est déjà en attente : envoyez-le (Push) ou supprimez-le avant d'en valider un autre".into();
+            return;
+        }
         if self.todo_cursor >= self.todo_items.len() { return; }
         let msg = self.todo_items.remove(self.todo_cursor);
         if self.todo_cursor >= self.todo_items.len() && self.todo_cursor > 0 { self.todo_cursor -= 1; }
         clipboard::save_lines("todo", &self.project_bin_name(), &self.todo_items);
         self.add_saved_commit(msg.clone());
         self.archive_with_suffix("TODO");
-        self.status_message = format!("✓ Todo -> Commit + archive _TODO : {msg}");
+        self.open_git_dialog();
+        if self.git_is_repo_cache { self.git_dialog = Some((crate::git::GitTab::Push, false, String::new(), 0)); }
+        self.status_message = format!("✓ Prêt pour Commit & Push : {msg}");
     }
     pub fn save_todo_edit(&mut self, is_new: bool, msg: String) {
         let proj = self.project_bin_name();
@@ -82,6 +88,6 @@ impl App {
     pub fn run_commit_msg(&mut self, msg: &str) {
         let m = msg.trim().to_string(); if m.is_empty() { return; }
         self.saved_commits.clear(); clipboard::save_lines("commits", &self.project_bin_name(), &self.saved_commits); let _ = std::fs::remove_file(self.commit_txt_path());
-        let mut add_args = vec!["add".into(), "--".into()]; let chosen: Vec<String> = self.git_staged_set.iter().cloned().collect(); if chosen.is_empty() { self.status_message = "⚠ Aucun fichier coché dans Ajouter (add)".into(); return; } add_args.extend(chosen); self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), "git commit".into(), vec![add_args, vec!["commit".into(), "-m".into(), m]]));
+        let mut add_args = vec!["add".into(), "-A".into(), "--".into()]; let chosen: Vec<String> = self.git_staged_set.iter().cloned().collect(); if chosen.is_empty() { self.status_message = "⚠ Aucun fichier coché dans Ajouter (add)".into(); return; } add_args.extend(chosen); self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), "git commit".into(), vec![add_args, vec!["commit".into(), "-m".into(), m]]));
     }
 }

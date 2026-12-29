@@ -84,7 +84,8 @@ pub fn write_both(text: &str) {
 pub fn write_file_uri(path: &std::path::Path) { run_wl_copy(&["--type", "text/uri-list"], format!("file://{}", path.display()).as_bytes()); }
 pub fn default_archive_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Documents") }
 pub fn default_projects_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("GITHUB") }
-pub fn save_config(sound: u8, fmt: &str, lvl: u8, dir: &std::path::Path, pdir: &std::path::Path, edir: &std::path::Path, verbose: [u8; 4], gh_user: &str) {
+pub struct ConfigPaths<'a> { pub archive: &'a std::path::Path, pub projects: &'a std::path::Path, pub export: &'a std::path::Path }
+pub fn save_config(sound: u8, fmt: &str, lvl: u8, paths: ConfigPaths<'_>, verbose: [u8; 4], gh_user: &str) {
     let _ = fs::write(config_path(), format!("[sound]
 mode = {sound}
 [archive]
@@ -97,7 +98,7 @@ export_dir = {}
 verbose = {}_{}_{}_{}
 [github]
 user = {gh_user}
-", dir.display(), pdir.display(), edir.display(), verbose[0], verbose[1], verbose[2], verbose[3]));
+", paths.archive.display(), paths.projects.display(), paths.export.display(), verbose[0], verbose[1], verbose[2], verbose[3]));
 }
 pub fn load_config() -> (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String) {
     let raw = fs::read_to_string(config_path()).unwrap_or_default();

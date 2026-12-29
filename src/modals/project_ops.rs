@@ -9,7 +9,21 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
-pub fn render_export_popup(frame: &mut Frame, app: &App) { let area = centered_rect(66, 74, frame.area()); frame.render_widget(Clear, area); let items: Vec<ListItem> = app.nodes.iter().map(|n| { let chk = if app.is_node_checked(n) { "[x] " } else { "[ ] " }; let st = if n.is_dir { Theme::tree_dir() } else if n.name.starts_with("main.") { Theme::tree_file().add_modifier(Modifier::BOLD) } else { Theme::tree_file() }; let label = if n.is_dir { format!("{}/", n.name) } else { n.name.clone() }; ListItem::new(Line::from(vec![Span::styled(chk, if app.is_node_checked(n) { Theme::border_active() } else { Theme::line_number() }), Span::styled(&n.prefix, Theme::line_number()), Span::styled(label, st)])) }).collect(); let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.export_cursor)); } let title = format!(" Source > Text ({} fichier(s)) — [Espace] Cocher | [Ctrl+A] Tout | [c/Ctrl+Entrée] RAM (Ctrl+V) | [Entrée] Disque {} ", app.checked_files.len(), app.export_dir.join("source.txt").display()); frame.render_stateful_widget(List::new(items).block(Block::default().title(title).borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls); }
+pub fn render_export_popup(frame: &mut Frame, app: &App) {
+    let area = centered_rect(66, 74, frame.area()); frame.render_widget(Clear, area);
+    let items: Vec<ListItem> = app.nodes.iter().map(|n| {
+        let chk = if app.is_node_checked(n) { "[x] " } else { "[ ] " };
+        let st = if n.is_dir { Theme::tree_dir() } else if n.name.starts_with("main.") { Theme::tree_file().add_modifier(Modifier::BOLD) } else { Theme::tree_file() };
+        let label = if n.is_dir { format!("{}/", n.name) } else { n.name.clone() };
+        ListItem::new(Line::from(vec![Span::styled(chk, if app.is_node_checked(n) { Theme::border_active() } else { Theme::line_number() }), Span::styled(&n.prefix, Theme::line_number()), Span::styled(label, st)]))
+    }).collect();
+    let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.export_cursor)); }
+    let title = format!(" Source > Text ({} fichier(s)) — [Espace] Cocher | [Ctrl+A] Tout | [c] RAM | [Entrée] Disque ", app.checked_files.len());
+    let d_chk = if app.include_directives { "[x]" } else { "[ ]" };
+    let d_st = if app.include_directives { Theme::ok() } else { Theme::line_number() };
+    let bottom = Line::from(Span::styled(format!(" [D] {d_chk} Joindre {} ", app.projects_dir.join("AGENTS.md").display()), d_st)).alignment(Alignment::Center);
+    frame.render_stateful_widget(List::new(items).block(Block::default().title(title).title_bottom(bottom).borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
+}
 pub fn archive_popup_box(app: &App, w: u16, h: u16) -> (u16, u16, u16, u16, u16) { let lh = app.archive_list.len().min(7) as u16; let ex = if app.archive_list.is_empty() { 0 } else { lh + 2 }; let (mw, mh) = (76u16.min(w.saturating_sub(4)), (9 + ex).min(h.saturating_sub(2))); ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2, mw, mh, lh) }
 pub fn render_archive_popup(frame: &mut Frame, app: &App, ts: &str, proj: &str, suffix: &str, cursor: usize, ext: &str) { let r = frame.area(); let (x, y, w, h, list_h) = archive_popup_box(app, r.width, r.height); let area = ratatui::layout::Rect::new(r.x + x, r.y + y, w, h); frame.render_widget(Clear, area); let chars: Vec<char> = suffix.chars().collect(); let pos = cursor.min(chars.len()); let (before, after): (String, String) = (chars[..pos].iter().collect(), chars[pos..].iter().collect()); let lvl = match app.archive_lvl { 0 => "Faible", 1 => "Moyen", _ => "Max" }; let footer = if app.archive_rx.is_some() { Line::from(Span::styled(format!(" {} Compression en cours... ", SPINNER[app.tick % SPINNER.len()]), Theme::tree_selected())).alignment(Alignment::Center) } else { let b_st = |i: usize| if i == 1 && app.archive_list.is_empty() { Theme::inactive() } else if app.archive_btn == i { Theme::tree_selected() } else { Theme::tree_dir() }; Line::from(vec![Span::styled(" [ ✓ Créer l'archive ] ", b_st(0)), Span::raw("  "), Span::styled(if let Some(t0) = app.restore_hold { let pct = ((t0.elapsed().as_secs_f64() / 2.0) * 100.0).min(100.0) as usize; let f = pct * 8 / 100; format!(" [ ↺ {}{} {:>3}% ] ", "█".repeat(f), "░".repeat(8 - f), pct) } else { " [ ↺ Restaurer ] ".into() }, if app.restore_hold.is_some() { Theme::warn() } else { b_st(1) }), Span::raw("  "), Span::styled(" [ ✗ Annuler ] ", b_st(2))]).alignment(Alignment::Center) }; let mut lines = vec![Line::from(""), Line::from(vec![Span::styled("   Dossier  │  ", Theme::line_number()), Span::styled(app.archive_dir.display().to_string(), Theme::code_text())]), Line::from(vec![Span::styled("   Format   │  ", Theme::line_number()), Span::styled(format!("{ext}  (compression : {lvl})"), Theme::tree_file())]), Line::from(vec![Span::styled("   Fichier  │  ", Theme::line_number()), Span::styled(format!("{proj}_{ts}"), Theme::tree_file()), Span::styled(if before.is_empty() && after.is_empty() { "█".into() } else { format!("_{before}█{after}") }, Theme::tree_selected()), Span::styled(format!(".{ext}"), Theme::tree_dir())]), Line::from(""), footer]; if !app.archive_list.is_empty() { lines.push(Line::from(Span::styled(format!("  ── Archives ({}) : du plus vieux au plus jeune ────────────", app.archive_list.len()), Theme::border_inactive()))); let vis = list_h as usize; let skip = app.archive_cursor.saturating_sub(vis.saturating_sub(1)); for (idx, (name, _, sz, dt)) in app.archive_list.iter().enumerate().skip(skip).take(vis) { let sel = idx == app.archive_cursor; let st = if sel { Theme::tree_selected() } else { Theme::tree_file() }; let info = format!(" {} ({}) — {dt}", name, App::fmt_size(*sz)); let pad = (w as usize).saturating_sub(info.chars().count() + 8); let locked = idx + 3 >= app.archive_list.len(); let badge = if locked { Span::styled(" [🔒]", Theme::inactive()) } else { Span::styled(" [✗] ", Theme::err()) }; lines.push(Line::from(vec![Span::styled(if sel { " ▶" } else { "  " }, st), Span::styled(format!("{info}{:<pad$}", ""), st), badge])); } } frame.render_widget(Paragraph::new(lines).block(Block::default().title(Span::styled(" 📦 Archivage — [↑/↓] Sélection ", Theme::border_active())).borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Theme::border_active())), area); }
 pub fn render_dir_picker(frame: &mut Frame, dir: &std::path::Path, items: &[(String, std::path::PathBuf)], cursor: usize) { let area = centered_rect(64, 68, frame.area()); frame.render_widget(Clear, area); let list: Vec<ListItem> = items.iter().map(|(n, _)| ListItem::new(Line::from(vec![Span::styled(" 📁 ", Theme::tree_dir()), Span::styled(n, Theme::tree_file())]))).collect(); let mut ls = ListState::default(); if !items.is_empty() { ls.select(Some(cursor)); } let title = format!(" Dossier : {} — [→/Entrée] Ouvrir | [Espace] Choisir ici | [Esc] Annuler ", dir.display()); frame.render_stateful_widget(List::new(list).block(Block::default().title(title).borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls); }
@@ -143,8 +157,42 @@ pub fn render_git_dialog(frame: &mut Frame, app: &App, tab: GitTab, editing: boo
                 top.push(Line::from(vec![Span::styled(format!("  {badge} "), b_col), Span::styled(format!("{h} "), Theme::tree_dir()), Span::styled(format!("({dt}) "), Theme::line_number()), Span::styled(msg.clone(), Theme::tree_file())]));
             }
         }
-    } else if tab == GitTab::Push { top.push(Line::from(vec![Span::raw("  "), hold_btn(GitTab::Push, "[ ▶ Envoyer sur GitHub (push) ]", Theme::tree_selected())])); } else { top.push(Line::from(Span::styled("  [ ▶ Exécuter cette action ]  ", Theme::tree_selected()))); }
+    } else if tab == GitTab::Push {
+        let (br, pending) = crate::git::preview_push(&app.root_dir);
+        top.push(Line::from(vec![Span::styled("  Branche : ", Theme::line_number()), Span::styled(format!("{br}  →  origin/{br}"), Theme::tree_dir())]));
+        if let Some(msg) = app.saved_commits.first() {
+            top.push(Line::from(vec![Span::styled("  Commit  : ", Theme::ok()), Span::styled(msg.clone(), Theme::tree_file())]));
+            top.push(Line::from(vec![Span::styled("  Pipeline: ", Theme::line_number()), Span::styled("git add -A  →  git commit  →  git push", Theme::code_text())]));
+        } else {
+            top.push(Line::from(vec![Span::styled("  Commande: ", Theme::line_number()), Span::styled("git push -u origin HEAD", Theme::code_text())]));
+        }
+        top.push(Line::from(""));
+        top.push(Line::from(Span::styled(format!("  Commits à envoyer ({}) :", pending.len()), Theme::border_active())));
+        if pending.is_empty() { top.push(Line::from(Span::styled("    (Aucun commit en attente ou dépôt distant vierge)", Theme::line_number()))); }
+        else { for c in pending.iter().take(5) { top.push(Line::from(vec![Span::styled("    ↑ ", Theme::ok()), Span::styled(c.clone(), Theme::tree_file())])); } }
+        top.push(Line::from(""));
+        top.push(Line::from(vec![Span::raw("  "), hold_btn(GitTab::Push, "[ ▶ Maintenir 2s : Envoyer sur GitHub (push) ]", Theme::tree_selected())]));
+    } else { top.push(Line::from(Span::styled("  [ ▶ Exécuter cette action ]  ", Theme::tree_selected()))); }
     frame.render_widget(Paragraph::new(top).wrap(ratatui::widgets::Wrap { trim: true }).block(Block::default().title(" Action ").borders(Borders::ALL).border_type(BorderType::Rounded).border_style(b_st)), r_panes[0]);
     let expl = match tab { GitTab::Init => "Initialiser (git init) : transforme ce dossier en dépôt Git local (branche main) et crée un .gitignore pour exclure /target.", GitTab::Status => "Statut (git status) : liste tous les fichiers modifiés, ajoutés ou supprimés depuis votre dernier commit.", GitTab::Commit => "Commit (git add + commit) : fige un point de sauvegarde local de tout votre code avec un message descriptif.", GitTab::Push => "Push (git push) : envoie vos commits locaux en ligne sur GitHub pour sauvegarder ou partager votre travail.", GitTab::Pull => "Pull (git pull) : télécharge et applique les dernières modifications présentes sur votre dépôt GitHub.", GitTab::Log => "Historique (git log) : affiche les commits enregistrés et indique s'ils sont déjà envoyés sur GitHub.", GitTab::Guide => "" };
     frame.render_widget(Paragraph::new(Line::from(Span::styled(expl, Theme::code_text()))).wrap(ratatui::widgets::Wrap { trim: true }).block(Block::default().title(Span::styled(" Explication ", Theme::border_inactive())).borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Theme::border_inactive())), r_panes[1]);
+}
+
+pub fn render_destroy_project_popup(frame: &mut Frame, app: &App, text: &str, cursor: usize) {
+    let area = centered_rect(62, 42, frame.area()); frame.render_widget(Clear, area);
+    let chars: Vec<char> = text.chars().collect(); let pos = cursor.min(chars.len());
+    let b: String = chars[..pos].iter().collect(); let cur_ch = chars.get(pos).map(|c| c.to_string()).unwrap_or_else(|| " ".into()); let a: String = if pos < chars.len() { chars[pos + 1..].iter().collect() } else { String::new() };
+    let ready = text.trim() == "YES";
+    let lines = vec![
+        Line::from(""),
+        Line::from(vec![Span::styled("Détruire définitivement le projet : ", Theme::tree_file()), Span::styled(app.root_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| app.project_bin_name()), Theme::err())]),
+        Line::from(Span::styled(app.root_dir.display().to_string(), Theme::line_number())),
+        Line::from(""),
+        Line::from(vec![Span::styled("Tapez ", Theme::tree_file()), Span::styled("YES", Theme::warn()), Span::styled(" en majuscules pour confirmer :", Theme::tree_file())]),
+        Line::from(""),
+        Line::from(vec![Span::styled(" > ", Theme::err()), Span::styled(b, Theme::tree_file()), Span::styled(cur_ch, Theme::tree_selected()), Span::styled(a, Theme::tree_file())]),
+        Line::from(""),
+        Line::from(vec![Span::styled("[Entrée] Détruire", if ready { Theme::err() } else { Theme::inactive() }), Span::styled("   |   ", Theme::line_number()), Span::styled("[Esc] Annuler", Theme::tree_dir())]),
+    ];
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(Block::default().title(Span::styled(" 💥 Destruction irréversible ", Theme::err())).borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Theme::err())), area);
 }

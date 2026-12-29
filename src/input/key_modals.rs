@@ -4,6 +4,7 @@ use crate::app::App;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) fn handle_modal_key(app: &mut App, k: KeyEvent) -> bool {
+    if let Some((ref mut txt, ref mut cur)) = app.destroy_project_modal { match k.code { KeyCode::Esc => { app.destroy_project_modal = None; } KeyCode::Enter => { if txt.trim() == "YES" { app.execute_destroy_project(); } } _ => { edit_line_key(&k, txt, cur, false); } } return true; }
     if app.confirm_cancel_cargo { match k.code { KeyCode::Enter | KeyCode::Char('o' | 'O' | 'y' | 'Y') => app.cancel_cargo(), _ => { app.confirm_cancel_cargo = false; } } return true; }
     if let Some(m) = app.menu_open {
         let len = if m == 2 { app.projects_cache.len().max(1) } else { App::menu_items(m).len() };
@@ -90,6 +91,7 @@ pub(super) fn handle_modal_key(app: &mut App, k: KeyEvent) -> bool {
             KeyCode::Char('n' | 'N') if *tab == GitTab::Commit => { app.commit_expanded = None; app.commit_cursor = app.saved_commits.len(); *ed = true; txt.clear(); *cur = 0; }
             KeyCode::Char('e' | 'E') if *tab == GitTab::Commit && !app.saved_commits.is_empty() => { *txt = app.saved_commits.get(app.commit_cursor).cloned().unwrap_or_default(); *cur = txt.chars().count(); *ed = true; return true; }
             KeyCode::Char(' ') if *tab == GitTab::Commit && !app.saved_commits.is_empty() => { app.git_hold.get_or_insert_with(|| (GitTab::Commit, std::time::Instant::now())); return true; }
+            KeyCode::Char(c) if c == char::from(32) && *tab == GitTab::Push => { app.git_hold.get_or_insert_with(|| (GitTab::Push, std::time::Instant::now())); }
             KeyCode::Enter => match *tab {
                 GitTab::Commit if !app.saved_commits.is_empty() => { app.commit_expanded = if app.commit_expanded == Some(app.commit_cursor) { None } else { Some(app.commit_cursor) }; return true; }
                 GitTab::Init => { app.git_dialog = None; match crate::git::init_repo(&app.root_dir) { Ok(m) => { app.git_is_repo_cache = true; app.rebuild_tree(); app.status_message = m; } Err(e) => app.status_message = format!("✗ {e}") } }
@@ -146,7 +148,7 @@ pub(super) fn handle_modal_key(app: &mut App, k: KeyEvent) -> bool {
         return true;
     }
     if app.clip_viewer.is_some() { match k.code { KeyCode::F(2) => app.toggle_clip_viewer(), KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.clip_viewer = None, KeyCode::Up => app.clip_scroll = app.clip_scroll.saturating_sub(1), KeyCode::Down => app.clip_scroll += 1, KeyCode::PageUp => app.clip_scroll = app.clip_scroll.saturating_sub(15), KeyCode::PageDown => app.clip_scroll += 15, _ => {} } return true; }
-    if app.export_modal_open { let sh = k.modifiers.contains(KeyModifiers::SHIFT); match k.code { KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.export_modal_open = false, KeyCode::Up => app.export_move(-1, sh), KeyCode::Down => app.export_move(1, sh), KeyCode::Char(' ') => app.toggle_export_check(app.export_cursor), KeyCode::Char('a' | 'A') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_all_export(), KeyCode::Enter if k.modifiers.contains(KeyModifiers::CONTROL) => app.run_source_to_ram(), KeyCode::Char('c' | 'C') => app.run_source_to_ram(), KeyCode::Enter => app.run_source_to_text(), _ => {} } return true; }
+    if app.export_modal_open { let sh = k.modifiers.contains(KeyModifiers::SHIFT); match k.code { KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.export_modal_open = false, KeyCode::Up => app.export_move(-1, sh), KeyCode::Down => app.export_move(1, sh), KeyCode::Char(' ') => app.toggle_export_check(app.export_cursor), KeyCode::Char('d' | 'D') => app.include_directives = !app.include_directives, KeyCode::Char('a' | 'A') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_all_export(), KeyCode::Enter if k.modifiers.contains(KeyModifiers::CONTROL) => app.run_source_to_ram(), KeyCode::Char('c' | 'C') => app.run_source_to_ram(), KeyCode::Enter => app.run_source_to_text(), _ => {} } return true; }
     if app.cargo_modal_open {
         if app.cargo_output.is_some() {
             let ok = app.cargo_output.as_ref().map(|(_, ok, _)| *ok).unwrap_or(false) && app.cargo_running.is_none();
@@ -157,6 +159,7 @@ pub(super) fn handle_modal_key(app: &mut App, k: KeyEvent) -> bool {
                 KeyCode::Char('r' | 'R') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => app.execute_built_binary(false),
                 KeyCode::Char('a' | 'A') if !ok && app.cargo_running.is_none() => { app.try_autofix_cargo(); }
                 KeyCode::Char('r' | 'R') if app.cargo_running.is_none() => { if let Some((c, _, _)) = app.cargo_output.clone() { app.launch_custom_cargo(c); } }
+                KeyCode::Char('p' | 'P') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c == "git commit").unwrap_or(false) => { app.cargo_output = None; app.cargo_modal_open = false; app.run_git_preset(crate::git::GitTab::Push); }
                 KeyCode::Char('p' | 'P') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => app.execute_built_binary(true),
                 KeyCode::Char('b' | 'B') if ok && !app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => { app.cargo_cursor = 2; app.run_selected_cargo(); } _ => {}
             }

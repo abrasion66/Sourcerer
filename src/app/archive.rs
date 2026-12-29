@@ -164,14 +164,19 @@ impl App {
 
     fn collect_checked_sources(&self) -> (String, usize) {
         let (mut out, mut count) = (String::new(), 0);
+        if self.include_directives {
+            for fnm in ["AGENTS.md", "Rulez.IA"] {
+                if let Ok(c) = fs::read_to_string(self.projects_dir.join(fnm)) {
+                    out.push_str(&format!("===== {fnm} =====\n{c}\n\n"));
+                    break;
+                }
+            }
+        }
         for n in &self.nodes {
             if !n.is_dir && self.checked_files.contains(&n.path) {
                 if let Ok(c) = fs::read_to_string(&n.path) {
                     let rel = n.path.strip_prefix(&self.root_dir).unwrap_or(&n.path).display();
-                    out.push_str(&format!("===== {rel} =====
-{c}
-
-"));
+                    out.push_str(&format!("===== {rel} =====\n{c}\n\n"));
                     count += 1;
                 }
             }
@@ -190,6 +195,66 @@ impl App {
     }
     pub fn run_source_to_ram(&mut self) { self.export_checked_sources(true); }
     pub fn run_source_to_text(&mut self) { self.export_checked_sources(false); }
+    pub fn run_makepkg_install(&mut self) {
+        let bin = self.project_bin_name();
+        let toml = fs::read_to_string(self.root_dir.join("Cargo.toml")).unwrap_or_default();
+        let mut ver = String::from("0.1.0");
+        let mut desc = format!("Application Rust {bin}");
+        let mut in_pkg = false;
+        for l in toml.lines() {
+            let tr = l.trim();
+            if tr.starts_with('[') { in_pkg = tr == "[package]"; continue; }
+            if in_pkg {
+                if let Some(v) = tr.strip_prefix("version").and_then(|r| r.trim().strip_prefix('=')) { let c = v.trim().trim_matches('"'); if !c.is_empty() { ver = c.replace('-', "_"); } }
+                if let Some(d) = tr.strip_prefix("description").and_then(|r| r.trim().strip_prefix('=')) { let c = d.trim().trim_matches('"'); if !c.is_empty() { desc = c.to_string(); } }
+            }
+        }
+        let rdir = self.root_dir.display().to_string().replace('"', "\\\"");
+        let safe_desc = desc.replace('"', "\\\"");
+        let content = format!("pkgname={bin}\npkgver={ver}\npkgrel=1\npkgdesc=\"{safe_desc}\"\narch=('x86_64' 'aarch64')\nlicense=('MIT')\nmakedepends=('cargo')\n\nbuild() {{\n  cd \"{rdir}\"\n  cargo build --release --locked\n}}\n\npackage() {{\n  cd \"{rdir}\"\n  install -Dm755 \"target/release/{bin}\" \"$pkgdir/usr/bin/{bin}\"\n}}\n");
+        let shm_pkg = format!("/dev/shm/PKGBUILD_{bin}");
+        if let Err(e) = fs::write(&shm_pkg, content) { self.status_message = format!("✗ Erreur RAM PKGBUILD : {e}"); return; }
+        let script = format!("mkdir -p /dev/shm/makepkg_{bin}; cd /dev/shm/makepkg_{bin}; makepkg -f -p {shm_pkg} -si --noconfirm; set st $status; rm -rf /dev/shm/makepkg_{bin} {shm_pkg}; echo; read -P 'Termine (code $st) - Entree pour fermer... ' _");
+        let terms: &[(&str, &[&str])] = &[("foot", &[]), ("kitty", &[]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("ghostty", &["-e"]), ("ptyxis", &["--"]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("xterm", &["-e"])];
+        for (t, pre) in terms {
+            let mut args: Vec<&str> = pre.to_vec(); args.extend(["fish", "-c", &script]);
+            if Command::new(t).args(&args).current_dir(&self.root_dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+                self.status_message = format!("📦 makepkg (RAM) lance dans {t} ({bin})");
+                return;
+            }
+        }
+        let _ = fs::remove_file(&shm_pkg);
+        self.status_message = "⚠ Aucun terminal detecte pour makepkg -si".into();
+    }
+    pub fn open_destroy_project_modal(&mut self) {
+        self.close_all_modals();
+        if self.project_bin_name() == "sourcerer" || !self.root_dir.join("Cargo.toml").is_file() {
+            self.status_message = "🔒 Sécurité : impossible de détruire ce répertoire".into();
+            return;
+        }
+        self.destroy_project_modal = Some((String::new(), 0));
+    }
+    pub fn execute_destroy_project(&mut self) {
+        let Some((txt, _)) = self.destroy_project_modal.clone() else { return; };
+        if txt.trim() != "YES" { return; }
+        self.destroy_project_modal = None;
+        let target = self.root_dir.clone();
+        let name = self.root_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.project_bin_name());
+        if name == "sourcerer" || !target.join("Cargo.toml").is_file() { return; }
+        match fs::remove_dir_all(&target) {
+            Ok(()) => {
+                self.refresh_projects_cache();
+                if let Some((_, next_dir)) = self.projects_cache.first().cloned() {
+                    self.switch_project(next_dir);
+                } else {
+                    self.root_dir = self.projects_dir.clone();
+                    self.refresh_view();
+                }
+                self.status_message = format!("💥 Projet détruit : {name}");
+            }
+            Err(e) => { self.status_message = format!("✗ Erreur destruction : {e}"); }
+        }
+    }
 }
 
 #[cfg(test)]

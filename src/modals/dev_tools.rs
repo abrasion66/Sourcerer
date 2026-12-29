@@ -83,6 +83,7 @@ pub fn cargo_bottom_buttons(cmd: &str, ok: bool, can_fix: bool) -> Vec<(char, &s
     let mut out = vec![('c', " [c] Copier "), ('b', " [Retour] Menu ")];
     if ok {
         if cmd.starts_with("cargo build") { out.extend([('r', " [R] Run "), ('p', " [P] Pkill & Run ")]); }
+        else if cmd == "git commit" { out.push(('g', " [P] Push GitHub ")); }
         else { out.push(('u', " [B] Cargo Build ")); }
     } else {
         out.push(('r', " [R] Relancer "));
@@ -101,7 +102,7 @@ pub fn render_cargo_popup(frame: &mut Frame, app: &App) {
         let scroll = if app.cargo_running.is_some() { total.saturating_sub(h) } else { app.cargo_scroll.min(total.saturating_sub(h)) };
         let visible: Vec<Line> = wrapped.into_iter().skip(scroll).take(h).collect();
         let elapsed = app.cargo_started.map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
-        let (_, gauge) = crate::estimation::progress_bar_cached(app.cargo_est_cache, elapsed, app.cargo_units, app.cargo_running.is_none());
+        let link_el = app.cargo_link_started.map(|t| t.elapsed().as_secs_f64()); let (_, gauge) = crate::estimation::progress_bar_cached(app.cargo_est_cache, elapsed, app.cargo_units, link_el, app.cargo_running.is_none());
         let state = if app.cargo_running.is_some() { format!("{} En cours", SPINNER[app.tick % SPINNER.len()]) } else if ok { "OK".into() } else { "ERREUR".into() };
         let clean_cmd = cmd.replace(" --color never", "");
         let title = format!(" {clean_cmd} [{state}] ");

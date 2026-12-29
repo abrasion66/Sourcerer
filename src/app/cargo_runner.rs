@@ -67,15 +67,15 @@ impl App {
         let dir = self.root_dir.clone();
         let (tx, rx) = mpsc::channel(); let abort = Arc::new(AtomicBool::new(false)); self.cargo_abort = Some(abort.clone());
         self.close_all_modals();
-        self.cargo_modal_open = true; self.cargo_running = Some(cmd.clone()); self.cargo_started = Some(std::time::Instant::now()); self.cargo_units = 0; self.cargo_est_cache = crate::estimation::snapshot_for_build(&self.root_dir, &self.project_bin_name()); self.cargo_output = Some((cmd.clone(), true, String::new())); self.cargo_rx = Some(rx); self.cargo_scroll = 0;
+        self.cargo_modal_open = true; self.cargo_running = Some(cmd.clone()); self.cargo_started = Some(std::time::Instant::now()); self.cargo_units = 0; self.cargo_link_started = None; let proj_bin = self.project_bin_name(); self.cargo_est_cache = crate::estimation::snapshot_for_build(&self.root_dir, &proj_bin); self.cargo_output = Some((cmd.clone(), true, String::new())); self.cargo_rx = Some(rx); self.cargo_scroll = 0;
         self.status_message = format!("En cours : {cmd}...");
         std::thread::spawn(move || {
             let Ok(mut child) = Command::new("fish").args(["-c", &cmd]).current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
                 let _ = tx.send(CargoMsg::Line("Erreur lancement fish".into())); let _ = tx.send(CargoMsg::Done(false)); return;
             };
-            let (tx1, tx2) = (tx.clone(), tx.clone());
-            let h1 = child.stdout.take().map(|o| std::thread::spawn(move || { for l in BufReader::new(o).lines().map_while(Result::ok) { let tr = l.trim_start(); if tr.starts_with("Fresh ") || tr.starts_with("Compiling ") || tr.starts_with("Checking ") { let _ = tx1.send(CargoMsg::Unit); } let _ = tx1.send(CargoMsg::Line(l)); } }));
-            let h2 = child.stderr.take().map(|e| std::thread::spawn(move || { for l in BufReader::new(e).lines().map_while(Result::ok) { let tr = l.trim_start(); if tr.starts_with("Fresh ") || tr.starts_with("Compiling ") || tr.starts_with("Checking ") { let _ = tx2.send(CargoMsg::Unit); } let _ = tx2.send(CargoMsg::Line(l)); } }));
+            let (tx1, tx2, p1, p2) = (tx.clone(), tx.clone(), format!("Compiling {proj_bin} "), format!("Compiling {proj_bin} "));
+            let h1 = child.stdout.take().map(|o| std::thread::spawn(move || { for l in BufReader::new(o).lines().map_while(Result::ok) { let tr = l.trim_start(); if tr.starts_with("Fresh ") || tr.starts_with("Compiling ") || tr.starts_with("Checking ") { if tr.starts_with(&p1) { let _ = tx1.send(CargoMsg::FinalPhase); } let _ = tx1.send(CargoMsg::Unit); } let _ = tx1.send(CargoMsg::Line(l)); } }));
+            let h2 = child.stderr.take().map(|e| std::thread::spawn(move || { for l in BufReader::new(e).lines().map_while(Result::ok) { let tr = l.trim_start(); if tr.starts_with("Fresh ") || tr.starts_with("Compiling ") || tr.starts_with("Checking ") { if tr.starts_with(&p2) { let _ = tx2.send(CargoMsg::FinalPhase); } let _ = tx2.send(CargoMsg::Unit); } let _ = tx2.send(CargoMsg::Line(l)); } }));
             let ok = loop {
                 if abort.load(Ordering::Relaxed) { let _ = child.kill(); let _ = child.wait(); break false; }
                 match child.try_wait() { Ok(Some(s)) => break s.success(), Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)), Err(_) => break false }

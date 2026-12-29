@@ -27,7 +27,7 @@ pub fn dropdown_bounds(app: &crate::app::App, m_idx: usize) -> (u16, usize, u16)
 }
 pub fn top_item_at(col: u16) -> Option<usize> {
     if col < 9 { Some(0) } else if col < 22 { Some(1) } else if col < 33 { Some(2) }
-    else if col < 43 { Some(3) } else if col < 53 { Some(4) } else if col < 64 { Some(5) } else { None }
+    else if col < 43 { Some(3) } else if col < 54 { Some(4) } else { None }
 }
 pub(super) fn paste_into(txt: &mut String, cur: &mut usize) {
     let (cb, pr) = crate::clipboard::read_both();

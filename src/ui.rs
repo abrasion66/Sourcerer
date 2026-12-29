@@ -203,7 +203,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     if app.show_help { modals::render_help_popup(frame); }
     if app.confirm_quit { modals::render_quit_popup(frame); }
     if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c); } }
-    if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
+    if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); } if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
     if let Some(tab) = app.clip_viewer { modals::render_clip_popup(frame, app, tab); }
     if app.todo_viewer_open { modals::render_todo_popup(frame, app); }
     render_bottom_bar(frame, app, main[2]);
@@ -225,9 +225,8 @@ fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled(" [T]ools ", sty(app.menu_open == Some(0), 0)),
         Span::styled(" [A]ffichage ", sty(app.menu_open == Some(1), 1)),
         Span::styled(" [P]rojets ", sty(app.menu_open == Some(2), 2)),
-        Span::styled(" [G]itHub ", sty(app.git_dialog.is_some(), 3)),
-        Span::styled(" [C]onfig ", sty(app.config_modal.is_some(), 4)),
-        Span::styled(" [Q]uitter ", sty(app.confirm_quit, 5)),
+        Span::styled(" [C]onfig ", sty(app.config_modal.is_some(), 3)),
+        Span::styled(" [Q]uitter ", sty(app.confirm_quit, 4)),
         Span::styled(" | ", Theme::status_bar()),
     ];
     let msg = app.status_message.as_str();
