@@ -182,15 +182,21 @@ pub fn render(frame: &mut Frame, app: &App) {
         let mut li = ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)])); if is_hov { li = li.style(Style::default().bg(Color::Rgb(35, 45, 60))); } li
     }).collect();
     let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.selected_index)); }
-    frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" [{}] ", if app.startup_picker.is_some() { std::borrow::Cow::Borrowed("") } else { app.root_dir.file_name().map(|n| n.to_string_lossy()).unwrap_or_default() })).title_alignment(ratatui::layout::Alignment::Center).borders(Borders::ALL).border_style(b_tree)).highlight_style(Theme::tree_selected()), panes[0], &mut ls);
+    frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" [{}] ", if app.startup_picker.is_some() { std::borrow::Cow::Borrowed("") } else { std::borrow::Cow::Owned(app.root_name().unwrap_or_default()) }))
+        .title_alignment(ratatui::layout::Alignment::Center)
+        .borders(Borders::ALL).border_style(b_tree))
+        .highlight_style(Theme::tree_selected()), panes[0], &mut ls);
 
     let b_prev = if app.active_pane == ActivePane::Preview { Theme::border_active() } else { Theme::border_inactive() };
     let kind = if app.preview_title.ends_with(".md") { SyntaxKind::Markdown } else if app.preview_title.ends_with(".toml") || app.preview_title.ends_with(".lock") { SyntaxKind::Toml } else { SyntaxKind::Rust };
     let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
     let wrapped = if let Some(old_lines) = cur_path.and_then(|cp| app.file_diffs.get(cp)) { build_visual_diff(old_lines, &app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) } else { wrap_code_lines(&app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) };
     let sel_rng = app.preview_sel.map(|(a, b)| (a.min(b), a.max(b)));
-    let ph = panes[1].height.saturating_sub(2) as usize; let p_skip = app.preview_scroll.min(wrapped.len().saturating_sub(ph)); let visible: Vec<Line> = wrapped.into_iter().enumerate().skip(p_skip).take(ph).map(|(idx, mut ln)| { if let Some((lo, hi)) = sel_rng { if idx >= lo && idx <= hi { for sp in &mut ln.spans { sp.style = sp.style.bg(Color::Rgb(25, 65, 95)); } } } ln }).collect();
-    frame.render_widget(Paragraph::new(visible).block(Block::default().title(if app.checked_files.is_empty() { format!(" {} ", app.preview_title) } else { format!(" {} fichiers | Dossier : {} ", app.checked_files.len(), app.preview_title.trim_start_matches("Dossier : ")) }).borders(Borders::ALL).border_style(b_prev)), panes[1]);
+    let ph = panes[1].height.saturating_sub(2) as usize; let p_skip = app.preview_scroll.min(wrapped.len().saturating_sub(ph));
+        let visible: Vec<Line> = wrapped.into_iter().enumerate().skip(p_skip).take(ph).map(|(idx, mut ln)| { if let Some((lo,
+        hi)) = sel_rng { if idx >= lo && idx <= hi { for sp in &mut ln.spans { sp.style = sp.style.bg(Color::Rgb(25, 65, 95)); } } } ln }).collect();
+    frame.render_widget(Paragraph::new(visible).block(Block::default().title(if app.checked_files.is_empty() { format!(" {} ", app.preview_title) } else { format!(" {} fichiers | Dossier : {} ",
+        app.checked_files.len(), app.preview_title.trim_start_matches("Dossier : ")) }).borders(Borders::ALL).border_style(b_prev)), panes[1]);
 
     if let Some(m) = app.menu_open { render_dropdown(frame, app, m, app.menu_item); }
     if app.modal == Some(crate::app::Modal::Export) { modals::render_export_popup(frame, app); }

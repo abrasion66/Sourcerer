@@ -11,6 +11,7 @@ Sourcerer gère les chats d'IA pour l'aide à la programmation. Le Ctrl+V de l'u
 - Avant de patcher un fichier déjà modifié, l'IA demande l'état réel du source local par BIP RETOUR regroupé : `git diff` du fichier visé plus les lignes de contexte utiles.
 - La méthode diff montre l'endroit exact du source local qui pose problème, au lieu de laisser l'IA deviner depuis un ancien export.
 - Un retour précis vaut mieux qu'un patch rapide : deviner coûte plus de tours que vérifier.
+- Les règles propres à Sourcerer vont uniquement dans `SOURCERER.md`, absolument pas dans `AGENTS.md` (partagé entre tous les projets du dossier parent).
 
 ## 1. Architecture & Conventions du Code (Contexte Projet)
 * **Paradigme** : Application TUI en Rust (`ratatui` + `crossterm`) suivant l'architecture **MVU / TEA** (`App` état, `input/` mise à jour, `ui.rs` & `modals/` rendu pur).
@@ -55,8 +56,9 @@ La commande produit le retour voulu (diff, sortie, journal), Sourcerer copie le 
 Utilise pour proposer un message de commit prêt à être intégré dans la Todo List (`F5`) puis transféré vers Git (`Alt+G`) :
 
 ```text
-TODO: <Type>: <Description claire du changement> # BIP
+TODO: update # BIP
 ```
+* **Seul TODO autorisé** : `update`, rien de plus. Aucun type, aucune description, aucun autre préfixe.
 * **Contrainte stricte** : Ce bloc doit tenir sur **une seule ligne** (aucun saut de ligne entre `TODO:` et `# BIP).
 * **Jamais** de bloc multiligne TODO ... # TODO : toujours la ligne unique, sinon rien ne part dans la Todo List.
 * **Flux automatisé** : Dès la copie, Sourcerer l'ajoute en tête de la Todo List (`F5`). Appuyer sur `Entrée` dans `F5` archive automatiquement le projet (`_TODO`) et prépare le commit dans l'onglet Push/Commit.
@@ -108,7 +110,7 @@ cargo clippy --tests # BIP
 **Étape 3 — Proposition de commit :**
 
 ```text
-TODO: feat(tasks): ajout de la validation de liste todo # BIP
+TODO: update # BIP
 ```
 
 ---

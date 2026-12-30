@@ -84,7 +84,13 @@ impl App {
     pub fn remove_saved_commit(&mut self) { let proj = self.project_bin_name(); remove_at_cursor(&mut self.saved_commits, &mut self.commit_cursor, "commits", &proj); }
     pub fn run_commit_msg(&mut self, msg: &str) {
         let m = msg.trim().to_string(); if m.is_empty() { return; }
-        let mut add_args = vec!["add".into(), "-A".into(), "--".into()]; let chosen: Vec<String> = self.git_staged_set.iter().cloned().collect(); if chosen.is_empty() { self.status_message = "⚠ Aucun fichier coché dans Ajouter (add)".into(); return; } add_args.extend(chosen); self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), "git commit".into(), vec![add_args, vec!["commit".into(), "-m".into(), m]]));
+        let mut add_args = vec!["add".into(), "-A".into(), "--".into()];
+        let chosen: Vec<String> = self.git_staged_set.iter().cloned().collect();
+        if chosen.is_empty() {
+            self.status_message = "⚠ Aucun fichier coché dans Ajouter (add)".into();
+            return;
+        } add_args.extend(chosen);
+        self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), "git commit".into(), vec![add_args, vec!["commit".into(), "-m".into(), m]]));
         self.saved_commits.clear(); clipboard::save_lines("commits", &self.project_bin_name(), &self.saved_commits); let _ = std::fs::remove_file(self.commit_txt_path());
     }
 }

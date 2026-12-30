@@ -31,10 +31,11 @@ use std::sync::mpsc::{self, Receiver};
 
 pub fn is_repo(root: &Path) -> bool { root.join(".git").exists() }
 
-pub fn has_remote(root: &Path) -> bool {
-    Command::new("git").args(["remote", "get-url", "origin"]).current_dir(root)
-        .output().map(|o| o.status.success()).unwrap_or(false)
-}
+pub fn git_out(root: &Path, args: &[&str]) -> Option<String> { let o = Command::new("git").args(args).current_dir(root).output().ok()?; o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string()) }
+pub fn git_run(root: &Path, args: &[&str]) -> Result<String, String> { let o = Command::new("git").args(args).current_dir(root).output().map_err(|e| e.to_string())?;
+    if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) } }
+
+pub fn has_remote(root: &Path) -> bool { git_out(root, &["remote", "get-url", "origin"]).is_some() }
 
 pub fn spawn_git(root: PathBuf, label: String, args: Vec<Vec<String>>) -> Receiver<(bool, String, String)> {
     let (tx, rx) = mpsc::channel();
@@ -61,27 +62,21 @@ pub fn spawn_git(root: PathBuf, label: String, args: Vec<Vec<String>>) -> Receiv
 pub fn init_repo(root: &Path) -> Result<String, String> {
     let gi = root.join(".gitignore");
     if !gi.exists() { let _ = fs::write(&gi, format!("/target{}", char::from(10))); }
-    let out = Command::new("git").args(["init", "-b", "main"]).current_dir(root).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok("✓ Dépôt Git initialisé (branche main)".into()) }
-    else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    git_run(root, &["init", "-b", "main"]).map(|_| "✓ Dépôt Git initialisé (branche main)".into())
 }
 
 pub fn set_remote(root: &Path, url: &str) -> Result<String, String> {
     let clean = url.trim();
     if clean.is_empty() { return Err("URL vide".into()); }
     let sub = if has_remote(root) { ["remote", "set-url", "origin", clean] } else { ["remote", "add", "origin", clean] };
-    let out = Command::new("git").args(sub).current_dir(root).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok("✓ Dépôt distant origin configuré".into()) }
-    else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    git_run(root, &sub).map(|_| "✓ Dépôt distant origin configuré".into())
 }
-pub fn remote_url(root: &Path) -> String {
-    Command::new("git").args(["remote", "get-url", "origin"]).current_dir(root)
-        .output().ok().filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty()).unwrap_or_else(|| "(aucun dépôt distant)".into())
-}
+pub fn remote_url(root: &Path) -> String { git_out(root, &["remote", "get-url", "origin"]).filter(|s| !s.is_empty()).unwrap_or_else(|| "(aucun dépôt distant)".into()) }
 
 pub type StatusRow = (u8, String, String, String, String, bool);
+
+fn split_label(path: &str) -> (String, String) { let (dir_p, fname) = path.rsplit_once(char::from(47)).map(|(d, f)| (format!("{d}/"), f)).unwrap_or((String::new(), path)); let (stem,
+    ext) = fname.rsplit_once(char::from(46)).filter(|(s, e)| !s.is_empty() && !e.is_empty()).unwrap_or((fname, "-")); (format!("{dir_p}{stem}"), ext.to_string()) }
 
 pub fn parse_status_rows(raw: &str) -> (String, Vec<StatusRow>) {
     let mut branch = String::from("inconnue");
@@ -100,9 +95,8 @@ pub fn parse_status_rows(raw: &str) -> (String, Vec<StatusRow>) {
             "!!" => (6, "⊘ Ignoré"),
             _ => (7, "• Autre"),
         };
-        let (dir_p, fname) = path.rsplit_once('/').map(|(d, f)| (format!("{d}/"), f)).unwrap_or((String::new(), path));
-        let (stem, ext) = fname.rsplit_once('.').filter(|(s, e)| !s.is_empty() && !e.is_empty()).unwrap_or((fname, "-"));
-        rows.push((ord, format!("{dir_p}{stem}"), ext.to_string(), st.to_string(), path.to_string(), ignored));
+        let (label, ext) = split_label(path);
+        rows.push((ord, label, ext, st.to_string(), path.to_string(), ignored));
     }
     sort_status_rows(&mut rows, 3, false, &std::collections::HashSet::new());
     (branch, rows)
@@ -121,17 +115,15 @@ pub fn sort_status_rows(rows: &mut [StatusRow], col: usize, desc: bool, staged: 
 }
 
 pub fn quick_status(root: &Path) -> Option<(String, Vec<StatusRow>, usize, bool)> {
-    let out = Command::new("git").args(["status", "-sb", "-uall", "--ignored=matching"]).current_dir(root).output().ok()?;
-    if !out.status.success() { return None; }
-    let (br, mut rows) = parse_status_rows(&String::from_utf8_lossy(&out.stdout));
+    let raw = git_out(root, &["status", "-sb", "-uall", "--ignored=matching"])?;
+    let (br, mut rows) = parse_status_rows(&raw);
     let seen: std::collections::HashSet<String> = rows.iter().map(|r| r.4.clone()).collect();
-    if let Ok(ls) = Command::new("git").args(["ls-files"]).current_dir(root).output() {
-        if ls.status.success() {
-            for f in String::from_utf8_lossy(&ls.stdout).lines().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ls) = git_out(root, &["ls-files"]) {
+        {
+            for f in ls.lines().map(str::trim).filter(|s| !s.is_empty()) {
                 if !seen.contains(f) {
-                    let (dir_p, fname) = f.rsplit_once('/').map(|(d, fnm)| (format!("{d}/"), fnm)).unwrap_or((String::new(), f));
-                    let (stem, ext) = fname.rsplit_once('.').filter(|(s, e)| !s.is_empty() && !e.is_empty()).unwrap_or((fname, "-"));
-                    rows.push((5, format!("{dir_p}{stem}"), ext.to_string(), "✓ Suivi".to_string(), f.to_string(), false));
+                    let (label, ext) = split_label(f);
+                    rows.push((5, label, ext, "✓ Suivi".to_string(), f.to_string(), false));
                 }
             }
         }
@@ -141,25 +133,13 @@ pub fn quick_status(root: &Path) -> Option<(String, Vec<StatusRow>, usize, bool)
 }
 
 pub fn recent_commits(root: &Path) -> Vec<(bool, String, String, String)> {
-    let synced: std::collections::HashSet<String> = Command::new("git").args(["log", "origin/main", "--format=%h", "-n", "40"]).current_dir(root).output().ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|s| s.trim().to_string()).collect())
-        .unwrap_or_default();
-    let Ok(out) = Command::new("git").args(["log", "-n", "25", "--format=%h%x09%cr%x09%s"]).current_dir(root).output() else { return Vec::new(); };
-    if !out.status.success() { return Vec::new(); }
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| {
-        let mut p = l.splitn(3, char::from(9));
-        let h = p.next()?.trim().to_string();
-        let dt = p.next()?.trim().to_string();
-        let msg = p.next()?.trim().to_string();
-        Some((synced.contains(&h), h, dt, msg))
-    }).collect()
+    let synced: std::collections::HashSet<String> = git_out(root, &["log", "origin/main", "--format=%h", "-n", "40"]).map(|o| o.lines().map(|s| s.trim().to_string()).collect()).unwrap_or_default();
+    let Some(raw) = git_out(root, &["log", "-n", "25", "--format=%h%x09%cr%x09%s"]) else { return Vec::new(); };
+    raw.lines().filter_map(|l| { let mut p = l.splitn(3, char::from(9)); let h = p.next()?.trim().to_string(); let dt = p.next()?.trim().to_string(); let msg = p.next()?.trim().to_string(); Some((synced.contains(&h), h, dt, msg)) }).collect()
 }
 
 pub fn preview_push(root: &Path) -> (String, Vec<String>) {
-    let br = Command::new("git").args(["branch", "--show-current"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
-    let out = Command::new("git").args(["log", "@{u}..HEAD", "--oneline"]).current_dir(root).output().ok().filter(|o| o.status.success()).or_else(|| Command::new("git").args(["log", "-n", "10", "--oneline"]).current_dir(root).output().ok());
-    let commits = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-    (br, commits)
+    let br = git_out(root, &["branch", "--show-current"]).filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
+    let raw = git_out(root, &["log", "@{u}..HEAD", "--oneline"]).or_else(|| git_out(root, &["log", "-n", "10", "--oneline"])).unwrap_or_default();
+    (br, raw.lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect())
 }
-

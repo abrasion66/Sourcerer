@@ -3,6 +3,9 @@ use crate::app::{App, ClipTab};
 use crate::theme::Theme;
 use crate::ui::{centered_rect, clean_display_line, wrap_code_lines, SyntaxKind};
 
+fn row_bg(sel: bool) -> Style { if sel { Theme::tree_selected() } else { Style::default() } }
+fn avail(w: usize, head: &str) -> usize { w.saturating_sub(head.chars().count() + 3).max(16) }
+
 fn render_expandable_list(frame: &mut Frame, title: &str, entries: Vec<(Span<'static>, Span<'static>, Vec<String>)>, nav: (usize, Option<usize>, usize), empty_msg: &str, border_st: Style, size: (u16, u16)) {
     let (cursor, expanded, scroll) = nav;
     let area = centered_rect(size.0, size.1, frame.area()); frame.render_widget(Clear, area);
@@ -50,7 +53,12 @@ pub fn init_cmd_box(tw: u16, th: u16) -> (u16, u16, u16, u16) { let (w, h) = (54
 pub fn render_init_cmd_popup(frame: &mut Frame, cmd: &str) {
     let r = frame.area(); let (x, y, w, h) = init_cmd_box(r.width, r.height); let area = ratatui::layout::Rect::new(r.x + x, r.y + y, w, h); frame.render_widget(Clear, area);
     let label = App::contains_cargo_cmd(cmd).unwrap_or_else(|| cmd.chars().filter(|c| !c.is_control()).take(60).collect());
-    let lines = vec![Line::from(""), Line::from(Span::styled("Commande Cargo détectée :", Theme::tree_file())), Line::from(""), Line::from(Span::styled(format!("  {label}  "), Theme::tree_selected())), Line::from(""), Line::from(vec![Span::styled("[Entrée]", Theme::tree_dir()), Span::styled(" - OK    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Annuler", Theme::line_number())])];
+        let lines = vec![Line::from(""),
+        Line::from(Span::styled("Commande Cargo détectée :", Theme::tree_file())),
+        Line::from(""),
+        Line::from(Span::styled(format!("  {label}  "), Theme::tree_selected())),
+        Line::from(""),
+    Line::from(vec![Span::styled("[Entrée]", Theme::tree_dir()), Span::styled(" - OK    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Annuler", Theme::line_number())])];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚙ Confirmation Cargo ", Theme::border_active()), Theme::border_active(), true)), area);
 }
 
@@ -59,14 +67,14 @@ pub fn render_log_popup(frame: &mut Frame, app: &App) {
     let white = Style::default().fg(Color::Rgb(255, 255, 255));
     let entries = app.cmd_logs.iter().enumerate().map(|(idx, log)| {
         let sel = idx == app.log_cursor;
-        let row_bg = if sel { Theme::tree_selected() } else { Style::default() };
+        let row_bg = row_bg(sel);
         let arrow = if app.log_expanded == Some(idx) { "▾" } else { "▸" };
         let (tag, tag_st) = if log.duplicate { ("[DOUBLON] ", Theme::info()) } else if log.restored { ("[RESTAURÉ]", Theme::restored()) }
             else if !log.ok { ("[ERREUR] ", Theme::err()) } else if log.sanitized { ("[CORRIGÉ]", Theme::warn()) } else { ("[OK]     ", Theme::ok()) };
         let rev_badge = "  ";
         let gem = if app.unseen_logs.contains(&log.id) { "◆ " } else { "  " };
         let head = format!("  {arrow} #{:03} {rev_badge}{tag} {gem}", log.id);
-        let avail = w.saturating_sub(head.chars().count() + 3).max(16);
+        let avail = avail(w, &head);
         let p_st = if sel { row_bg } else { white };
         let details = log.error_output.lines().filter(|l| !l.trim_start().starts_with("Fresh ")).map(String::from).collect();
         (Span::styled(head, if sel { row_bg } else { tag_st }), Span::styled(log.preview.chars().take(avail).collect::<String>(), p_st), details)
@@ -154,10 +162,10 @@ pub fn render_todo_popup(frame: &mut Frame, app: &App) {
     let w = centered_rect(68, 52, frame.area()).width as usize;
     let entries = app.todo_items.iter().enumerate().map(|(idx, item)| {
         let sel = idx == app.todo_cursor;
-        let row_bg = if sel { Theme::tree_selected() } else { Style::default() };
+        let row_bg = row_bg(sel);
         let r_st = if sel { row_bg } else { Theme::border_active().add_modifier(Modifier::BOLD) };
         let head = format!("  {:02}  ", app.todo_items.len() - idx);
-        let avail = w.saturating_sub(head.chars().count() + 3).max(16);
+        let avail = avail(w, &head);
         (Span::styled(head, r_st), Span::styled(item.chars().take(avail).collect::<String>(), if sel { row_bg } else { Theme::tree_file() }), vec![])
     }).collect();
     let title = " TODO — [Entrée] Git Commit | [e] Éditer | [n] Nouveau | [Esc] Fermer ";

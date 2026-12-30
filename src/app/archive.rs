@@ -4,46 +4,54 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
-fn paris_offset_secs(utc_s: i64) -> i64 {
-    let z = utc_s.div_euclid(86400) + 719468;
+fn civil_from_days(days: i64) -> (i64, u64, u64) {
+    let z = days + 719468;
     let era = z.div_euclid(146097);
     let doe = (z - era * 146097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as i64;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as i64;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 {
+        mp + 3
+    } else {
+        mp - 9
+    };
+    (yoe as i64 + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn paris_offset_secs(utc_s: i64) -> i64 {
+    let (_, m, d) = civil_from_days(utc_s.div_euclid(86400));
+    let d = d as i64;
     let dow = (utc_s.div_euclid(86400) + 4).rem_euclid(7);
     let h = utc_s.rem_euclid(86400) / 3600;
     let last_sun = d - dow;
     let is_dst = match m {
-        4..=9 => true,
-        3 => last_sun >= 25 && (d > last_sun || h >= 1),
-        10 => last_sun < 25 || (d == last_sun && h < 1),
-        _ => false,
+        4..=9 => true, 3 => last_sun >= 25 && (d > last_sun || h >= 1), 10 => last_sun < 25 || (d == last_sun && h < 1), _ => false
     };
-    if is_dst { 7200 } else { 3600 }
+    if is_dst {
+        7200
+    } else {
+        3600
+    }
 }
 
 fn fmt_sys_time(st: std::time::SystemTime, compact: bool) -> String {
-    let utc_s = st.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64; let s = utc_s + paris_offset_secs(utc_s);
-    let z = s.div_euclid(86400) + 719468;
-    let era = z.div_euclid(146097);
-    let doe = (z - era * 146097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let utc_s = st.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let s = utc_s + paris_offset_secs(utc_s);
+    let (y, m, d) = civil_from_days(s.div_euclid(86400));
     let rem = s.rem_euclid(86400) as u64;
     let (h, mi, sc) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    if compact { format!("{:02}{:02}{:02}{:02}{:02}{:02}", y % 100, m, d, h, mi, sc) }
-    else { format!("{:02}/{:02}/{:04} {:02}:{:02}:{:02}", d, m, y, h, mi, sc) }
+    if compact {
+        format!("{:02}{:02}{:02}{:02}{:02}{:02}", y % 100, m, d, h, mi, sc)
+    } else {
+        format!("{:02}/{:02}/{:04} {:02}:{:02}:{:02}", d, m, y, h, mi, sc)
+    }
 }
 
 impl App {
-    pub fn archive_with_suffix(&mut self, suffix: &str) { if self.archive_rx.is_some() { return; } let ts = fmt_sys_time(std::time::SystemTime::now(), true); self.archive_modal = Some((ts, self.project_bin_name(), suffix.to_string(), 0, self.archive_fmt.clone())); self.confirm_project_archive(); self.archive_modal = None; }
+    pub fn archive_with_suffix(&mut self, suffix: &str) { if self.archive_rx.is_some() { return; } let ts = fmt_sys_time(std::time::SystemTime::now(), true); self.archive_modal = Some((ts,
+        self.project_bin_name(), suffix.to_string(), 0, self.archive_fmt.clone())); self.confirm_project_archive(); self.archive_modal = None; }
     pub fn open_archive_modal(&mut self) { self.close_all_modals(); self.archive_btn = 0; self.refresh_last_archive(); self.archive_cursor = self.archive_list.len().saturating_sub(1);
         let ts = fmt_sys_time(std::time::SystemTime::now(), true);
         self.archive_modal = Some((ts, self.project_bin_name(), String::new(), 0, self.archive_fmt.clone()));
@@ -75,15 +83,40 @@ impl App {
         let Some((name, path, _, _)) = self.archive_list.get(self.archive_cursor).cloned() else { self.status_message = "Aucune archive à restaurer".into(); return; };
         self.archive_modal = None; let root = self.root_dir.clone(); let (tx, rx) = mpsc::channel(); self.restore_rx = Some(rx); self.status_message = format!("⏳ Restauration : {name}...");
         std::thread::spawn(move || {
-            if let Ok(rd) = fs::read_dir(&root) { for e in rd.flatten() { let n = e.file_name(); if n == ".git" || n == "target" { continue; } let ep = e.path(); if ep.is_dir() { let _ = fs::remove_dir_all(&ep); } else { let _ = fs::remove_file(&ep); } } }
-            let (p_str, out_dir) = (path.display().to_string(), format!("-o{}", root.display()));
-            let ok = if name.ends_with(".7z") { Command::new("7z").args(["x", "-aoa", &p_str, &out_dir]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false) } else { Command::new("unzip").args(["-o", &p_str, "-d", &root.display().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false) };
+            let tmp = root.join(".sourcerer_restore_tmp"); let _ = fs::remove_dir_all(&tmp); let _ = fs::create_dir_all(&tmp);
+            let p_str = path.display().to_string();
+            let extracted = if name.ends_with(".7z") {
+                Command::new("7z").args(["x", "-aoa", &p_str, &format!("-o{}", tmp.display())]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+            } else {
+                Command::new("unzip").args(["-o", &p_str, "-d", &tmp.display().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+            };
+            let ok = extracted && tmp.join("Cargo.toml").is_file() && {
+                if let Ok(rd) = fs::read_dir(&root) {
+                    for e in rd.flatten() {
+                        let n = e.file_name();
+                        if n == ".git" || n == "target" || n == ".sourcerer_restore_tmp" {
+                            continue;
+                        } let ep = e.path();
+                        if fs::symlink_metadata(&ep).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false) {
+                            let _ = fs::remove_dir_all(&ep);
+                        } else {
+                            let _ = fs::remove_file(&ep);
+                        }
+                    }
+                }
+                let (mut seen, mut moved) = (false, true); if let Ok(rd) = fs::read_dir(&tmp) {
+                    for e in rd.flatten() {
+                        seen = true; if fs::rename(e.path(), root.join(e.file_name())).is_err() { moved = false; }
+                    }
+                } seen && moved && root.join("Cargo.toml").is_file()
+            };
+            let _ = fs::remove_dir_all(&tmp);
             let _ = tx.send((ok, name));
         });
     }
     pub fn delete_selected_archive(&mut self) {
-        let len = self.archive_list.len();
-        if self.archive_cursor + 3 >= len {
+        let newer = self.archive_list.get(self.archive_cursor).and_then(|(_, p, _, _)| fs::metadata(p).and_then(|m| m.modified()).ok()).map(|mt| self.archive_list.iter().filter(|(_, p, _, _)| fs::metadata(p).and_then(|m| m.modified()).map(|t| t > mt).unwrap_or(false)).count()).unwrap_or(0);
+        if newer < 3 {
             self.status_message = "🔒 Sécurité : les 3 dernières archives sont protégées".into();
             return;
         }
@@ -94,6 +127,7 @@ impl App {
             }
         }
     }
+    pub fn purge_old_archives(&mut self) { self.refresh_last_archive(); let n = self.archive_list.len().saturating_sub(3); let mut ok = 0; for (_, path, _, _) in self.archive_list.iter().take(n) { if fs::remove_file(path).is_ok() { ok += 1; } } self.refresh_last_archive(); self.status_message = format!("🗑 {ok} archive(s) effacée(s), 3 locked gardées"); }
     pub fn refresh_last_archive(&mut self) {
         let proj = self.project_bin_name();
         let mut found: Vec<(std::time::SystemTime, String, PathBuf, u64, String)> = Vec::new();
@@ -174,7 +208,7 @@ impl App {
         for n in &self.nodes {
             if !n.is_dir && self.checked_files.contains(&n.path) {
                 if let Ok(c) = fs::read_to_string(&n.path) {
-                    let rel = n.path.strip_prefix(&self.root_dir).unwrap_or(&n.path).display();
+                    let rel = self.rel_path(&n.path);
                     out.push_str(&format!("===== {rel} =====\n{c}\n\n"));
                     count += 1;
                 }
@@ -185,7 +219,8 @@ impl App {
     pub fn export_checked_sources(&mut self, to_ram: bool) {
         let (out, count) = self.collect_checked_sources();
         self.modal = None;
-        let target = if to_ram { crate::clipboard::ram_dir().join(format!("{}_rust.txt", self.root_dir.file_name().map(|n| n.to_string_lossy().replace(" ", "_")).unwrap_or_else(|| "projet".into()))) } else { let _ = fs::create_dir_all(&self.export_dir); self.export_dir.join("source.txt") };
+        let stamp = std::process::Command::new("date").arg("+%Y-%m-%d_%H%M").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        let target = if to_ram { crate::clipboard::ram_dir().join(format!("{}_rust_{stamp}.txt", self.root_name().map(|n| n.replace(" ", "_")).unwrap_or_else(|| "projet".into()))) } else { let _ = fs::create_dir_all(&self.export_dir); self.export_dir.join("source_{stamp}.txt") };
         match fs::write(&target, &out) {
             Ok(_) if to_ram => { self.copy_file(&target, "Source en RAM"); }
             Ok(_) => { self.status_message = format!("✓ Exporté dans {} ({count} fichiers)", target.display()); self.rebuild_tree(); }
@@ -208,7 +243,7 @@ impl App {
         if txt.trim() != "YES" { return; }
         self.destroy_project_modal = None;
         let target = self.root_dir.clone();
-        let name = self.root_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.project_bin_name());
+        let name = self.root_name().unwrap_or_else(|| self.project_bin_name());
         if name == "sourcerer" || !target.join("Cargo.toml").is_file() { return; }
         match fs::remove_dir_all(&target) {
             Ok(()) => {

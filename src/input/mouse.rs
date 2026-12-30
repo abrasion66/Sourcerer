@@ -1,7 +1,10 @@
-use super::{config_cat_rows, cycle, dropdown_bounds, in_box, list_modal_index, mrect, paste_into, top_item_at};
+use super::{config_cat_rows, cycle, dropdown_bounds, in_box, list_modal_index, list_offset, mrect, paste_into, top_item_at};
 use crate::app::{ActivePane, App};
 use crate::git::GitTab;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+fn git_tab_click(app: &mut App, col: u16, x0: u16, ry: usize) -> bool { if col >= x0 + 23 { return false; }
+    if let Some(&nt) = GitTab::ALL.get(ry) { app.git_select_tab(nt); } true }
 
 pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
     if matches!(me.kind, MouseEventKind::Down(MouseButton::Left)) && app.splash_info.close_negative() { return; }
@@ -42,7 +45,17 @@ pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
         MouseEventKind::Down(MouseButton::Middle) => { if let Some((_, true, ref mut txt, ref mut cur)) = app.git_dialog { paste_into(txt, cur); } }
         MouseEventKind::Moved => handle_move(app, me.column, me.row, tw, th),
         MouseEventKind::ScrollUp => {
-            if let Some((ref mut tab, false, _, _)) = app.git_dialog { if !app.git_right_focus { *tab = tab.step(app.git_is_repo_cache, -1); } else if *tab == GitTab::Status { app.git_status_scroll = app.git_status_scroll.saturating_sub(1); } else if *tab == GitTab::Commit { app.commit_scroll = app.commit_scroll.saturating_sub(1); } else if *tab == GitTab::Log { app.git_log_scroll = app.git_log_scroll.saturating_sub(1); } }
+            if let Some((ref mut tab, false, _, _)) = app.git_dialog {
+                if !app.git_right_focus {
+                    *tab = tab.step(app.git_is_repo_cache, -1);
+                } else if *tab == GitTab::Status {
+                    app.git_status_scroll = app.git_status_scroll.saturating_sub(1);
+                } else if *tab == GitTab::Commit {
+                    app.commit_scroll = app.commit_scroll.saturating_sub(1);
+                } else if *tab == GitTab::Log {
+                    app.git_log_scroll = app.git_log_scroll.saturating_sub(1);
+                }
+            }
             else if let Some((cat, ref mut row)) = app.config_modal { let max_r = config_cat_rows(cat); *row = cycle(*row, max_r, -1); }
             else if let Some((ref rows, cur, col)) = app.crates_modal.clone() { app.crates_modal = Some((rows.clone(), cur.saturating_sub(1), col)); }
             else if app.clip_viewer.is_some() { app.clip_scroll = app.clip_scroll.saturating_sub(2); }
@@ -56,7 +69,22 @@ pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
             else { app.preview_scroll = app.preview_scroll.saturating_sub(2); }
         }
         MouseEventKind::ScrollDown => {
-            if let Some((ref mut tab, false, _, _)) = app.git_dialog { if !app.git_right_focus { *tab = tab.step(app.git_is_repo_cache, 1); } else if *tab == GitTab::Status { if let Some((_, ref rows, _, _)) = app.git_status_data { let vis_h = (th * 52 / 100).saturating_sub(12) as usize; if app.git_status_scroll + vis_h < rows.len() { app.git_status_scroll += 1; } } } else if *tab == GitTab::Commit { app.commit_scroll += 1; } else if *tab == GitTab::Log && app.git_log_scroll + 6 < app.git_log_cache.len() { app.git_log_scroll += 1; } }
+            if let Some((ref mut tab, false, _, _)) = app.git_dialog {
+                if !app.git_right_focus {
+                    *tab = tab.step(app.git_is_repo_cache, 1);
+                } else if *tab == GitTab::Status {
+                    if let Some((_, ref rows, _, _)) = app.git_status_data {
+                        let vis_h = (th * 52 / 100).saturating_sub(12) as usize;
+                        if app.git_status_scroll + vis_h < rows.len() {
+                            app.git_status_scroll += 1;
+                        }
+                    }
+                } else if *tab == GitTab::Commit {
+                    app.commit_scroll += 1;
+                } else if *tab == GitTab::Log && app.git_log_scroll + 6 < app.git_log_cache.len() {
+                    app.git_log_scroll += 1;
+                }
+            }
             else if let Some((cat, ref mut row)) = app.config_modal { let max_r = config_cat_rows(cat); *row = cycle(*row, max_r, 1); }
             else if let Some((ref rows, cur, col)) = app.crates_modal.clone() { app.crates_modal = Some((rows.clone(), (cur + 1).min(rows.len().saturating_sub(1)), col)); }
             else if app.clip_viewer.is_some() { app.clip_scroll += 2; }
@@ -81,8 +109,9 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
         match app.hovered_top { Some(i @ 0..=2) if app.menu_open != Some(i) => app.open_menu(i), Some(3..=4) => { app.menu_open = None; app.menu_search.clear(); } _ => {} }
     } else if let Some(m_idx) = app.menu_open {
         let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
-        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; } }
-    } else if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(tw.saturating_sub(4)), 12u16.min(th.saturating_sub(2))); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
+        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; } } else if row > 4 + ilen as u16 || col + 3 < x0 || col > x0 + mw + 3 { app.menu_open = None; app.menu_search.clear(); }
+    } else if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(tw.saturating_sub(4)), 12u16.min(th.saturating_sub(2))); let (x0, y0) = ((tw.saturating_sub(mw)) / 2,
+        (th.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
     } else if app.modal == Some(crate::app::Modal::Cargo) && app.cargo_output.is_none() {
         let mw = 56u16.min(tw.saturating_sub(4)); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(12u16.min(th.saturating_sub(2)))) / 2);
         if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; }
@@ -118,7 +147,7 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
         if in_box(col, row, (x0, y0, mw, mh)) {
             app.git_right_focus = col >= x0 + 23;
             let ry = row.saturating_sub(y0 + 1) as usize;
-            if col < x0 + 23 { if let Some(&nt) = GitTab::ALL.get(ry) { app.git_select_tab(nt); } }
+            if git_tab_click(app, col, x0, ry) {}
             else if tab == GitTab::Status && row >= y0 + 3 {
                 if let Some((_, ref rows, _, _)) = app.git_status_data { let idx = app.git_status_scroll + (row - (y0 + 3)) as usize; if idx < rows.len() { app.git_stage_cursor = idx; } }
             }
@@ -126,17 +155,17 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     } else if app.startup_picker.is_some() {
         let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, tw, th); if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if idx < app.projects_cache.len() { app.startup_picker = Some(idx); } }
     } else if let Some((_, ref items, ref mut cur)) = app.dir_picker {
-        if let Some(idx) = list_modal_index(col, row, tw, th, 64, 68, items.len()) { *cur = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (64, 68, items.len(), *cur, 1)) { *cur = idx; }
     } else if app.modal == Some(crate::app::Modal::Export) {
-        if let Some(idx) = list_modal_index(col, row, tw, th, 66, 74, app.nodes.len()) { app.export_cursor = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (66, 74, app.nodes.len(), app.export_cursor, 1)) { app.export_cursor = idx; }
     } else if app.modal == Some(crate::app::Modal::Todo) {
-        if let Some(idx) = list_modal_index(col, row, tw, th, 68, 52, app.todo_items.len()) { app.todo_cursor = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (68, 52, app.todo_items.len(), app.todo_cursor, 3)) { app.todo_cursor = idx; }
     } else if app.modal == Some(crate::app::Modal::Log) && app.log_expanded.is_none() {
-        if let Some(idx) = list_modal_index(col, row, tw, th, 86, 76, app.cmd_logs.len()) { app.log_cursor = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (86, 76, app.cmd_logs.len(), app.log_cursor, 3)) { app.log_cursor = idx; }
     } else if !app.has_blocking_modal() && app.menu_open.is_none() && row >= 1 && row + 1 < th {
         if col < app.tree_pane_width(tw) {
             app.active_pane = ActivePane::Tree;
-            app.tree_hover = if row >= 2 && ((row - 2) as usize) < app.nodes.len() { Some((row - 2) as usize) } else { None };
+            let ti = list_offset(app.selected_index, th.saturating_sub(4) as usize, 1) + row.saturating_sub(2) as usize; app.tree_hover = if row >= 2 && row + 2 < th && ti < app.nodes.len() { Some(ti) } else { None };
         } else { app.active_pane = ActivePane::Preview; app.tree_hover = None; }
     } else { app.tree_hover = None; }
 }
@@ -166,7 +195,8 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
         match top_item_at(col) { Some(0) => app.open_menu(0), Some(1) => app.open_menu(1), Some(2) => app.open_menu(2), Some(3) => { app.config_modal = Some((0, 0)); } Some(4) => { app.confirm_quit = true; } _ => {} }
         return;
     }
-    if col < app.tree_pane_width(w) { app.active_pane = ActivePane::Tree; if row >= 2 && ((row - 2) as usize) < app.nodes.len() { let idx = (row - 2) as usize; if app.selected_index == idx { if app.open_selected_in_editor() { app.open_tui_editor = true; } } else { app.selected_index = idx; app.load_selected_preview(); } } }
+    if col < app.tree_pane_width(w) { app.active_pane = ActivePane::Tree; let idx = list_offset(app.selected_index, h.saturating_sub(4) as usize, 1) + row.saturating_sub(2) as usize; if row >= 2 && row + 2 < h && idx < app.nodes.len() {
+        if app.selected_index == idx { if app.open_selected_in_editor() { app.open_tui_editor = true; } } else { app.selected_index = idx; app.load_selected_preview(); } } }
     else {
         app.active_pane = ActivePane::Preview;
         let tree_w = app.tree_pane_width(w);
@@ -194,7 +224,21 @@ fn click_confirm_delete(app: &mut App, _col: u16, _row: u16, _w: u16, _h: u16) -
 }
 
 fn click_makepkg(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { let idx = (row - (y0 + 2)) as usize; app.makepkg_modal = None; if idx == 5 { app.install_desktop_only(); } else { app.run_makepkg_install(idx); } } else if !in_box(col, row, (x0, y0, mw, mh)) { app.makepkg_modal = None; } return true; }
+    if app.makepkg_modal.is_some() {
+        let (mw, mh) = (44u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2)));
+        let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2);
+        if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 {
+            let idx = (row - (y0 + 2)) as usize;
+            app.makepkg_modal = None;
+            if idx == 5 {
+                app.install_desktop_only();
+            } else {
+                app.run_makepkg_install(idx);
+            }
+        } else if !in_box(col, row, (x0, y0, mw, mh)) {
+            app.makepkg_modal = None;
+        } return true;
+    }
     false
 }
 
@@ -248,7 +292,9 @@ fn click_menu(app: &mut App, col: u16, row: u16, _w: u16, _h: u16) -> bool {
 }
 
 fn click_startup(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.startup_picker.is_some() { let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, w, h); if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if let Some((_, dir)) = app.projects_cache.get(idx).cloned() { app.startup_picker = None; app.switch_project(dir); } } return true; }
+    if app.startup_picker.is_some() { let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, w, h);
+        if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if let Some((_, dir)) = app.projects_cache.get(idx).cloned() { app.startup_picker = None;
+        app.switch_project(dir); } } return true; }
     false
 }
 
@@ -280,14 +326,35 @@ fn click_config(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 
 fn click_git(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if let Some((tab, ed, _, _)) = app.git_dialog.clone() {
-        if ed && tab == GitTab::Commit { let (ex0, ey0, emw, emh) = mrect(72, 44, w, h); if !in_box(col, row, (ex0, ey0, emw, emh)) { if app.commit_cursor >= app.saved_commits.len() { app.commit_cursor = app.saved_commits.len().saturating_sub(1); } app.git_dialog = Some((GitTab::Commit, false, String::new(), 0)); } return true; }
+        if ed && tab == GitTab::Commit { let (ex0, ey0, emw, emh) = mrect(72, 44, w, h); if !in_box(col, row, (ex0, ey0, emw,
+            emh)) { if app.commit_cursor >= app.saved_commits.len() { app.commit_cursor = app.saved_commits.len().saturating_sub(1); } app.git_dialog = Some((GitTab::Commit, false, String::new(), 0));
+            } return true; }
         let (x0, y0, mw, mh) = mrect(84, 66, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.git_dialog = None; return true; }
         let ry = row.saturating_sub(y0 + 1) as usize;
-        if col < x0 + 23 { if let Some(&nt) = GitTab::ALL.get(ry) { app.git_select_tab(nt); } }
+        if git_tab_click(app, col, x0, ry) {}
         else if !ed {
             match tab {
                 GitTab::Init => { app.git_init_action(); }
-                GitTab::Status => { app.git_right_focus = true; if row == y0 + 1 && col > x0 + 23 && col < x0 + mw.saturating_sub(1) { let rx_w = mw.saturating_sub(25).max(1); let rel = col - (x0 + 24); let c_idx = if rel < rx_w * 12 / 100 { 0 } else if rel < rx_w * 60 / 100 { 1 } else if rel < rx_w * 74 / 100 { 2 } else { 3 }; app.sort_git_status(c_idx); } else if row >= y0 + 3 { let idx = app.git_status_scroll + (row - (y0 + 3)) as usize; app.toggle_git_stage_at(idx); } }
+                GitTab::Status => {
+                    app.git_right_focus = true;
+                    if row == y0 + 1 && col > x0 + 23 && col < x0 + mw.saturating_sub(1) {
+                        let rx_w = mw.saturating_sub(25).max(1);
+                        let rel = col - (x0 + 24);
+                        let c_idx = if rel < rx_w * 12 / 100 {
+                            0
+                        } else if rel < rx_w * 60 / 100 {
+                            1
+                        } else if rel < rx_w * 74 / 100 {
+                            2
+                        } else {
+                            3
+                        };
+                        app.sort_git_status(c_idx);
+                    } else if row >= y0 + 3 {
+                        let idx = app.git_status_scroll + (row - (y0 + 3)) as usize;
+                        app.toggle_git_stage_at(idx);
+                    }
+                }
                 GitTab::Push => { app.git_hold_start(GitTab::Push); }
                 GitTab::Pull => app.run_git_preset(tab),
                 GitTab::Commit => {
@@ -319,20 +386,33 @@ fn click_archive(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if app.archive_modal.is_some() {
         let (x0, y0, mw, mh, lh) = crate::modals::archive_popup_box(app, w, h);
         if !in_box(col, row, (x0, y0, mw, mh)) { app.archive_modal = None; }
-        else if row == y0 + 6 { if col < x0 + mw / 3 { app.restore_hold = None; app.confirm_project_archive(); } else if col < x0 + mw * 2 / 3 && !app.archive_list.is_empty() { app.archive_btn = 1; app.restore_hold = Some(std::time::Instant::now()); } else { app.restore_hold = None; app.archive_modal = None; } }
-        else if !app.archive_list.is_empty() && row >= y0 + 8 && row < y0 + 8 + lh { let skip = app.archive_cursor.saturating_sub((lh as usize).saturating_sub(1)); let idx = skip + (row - (y0 + 8)) as usize; if idx < app.archive_list.len() { app.archive_cursor = idx; if col >= x0 + mw.saturating_sub(7) { app.delete_selected_archive(); } } }
+        else if row == y0 + 6 { if col < x0 + mw / 3 { app.restore_hold = None; app.confirm_project_archive(); } else if col < x0 + mw * 2 / 3 && !app.archive_list.is_empty() { app.archive_btn = 1;
+            app.restore_hold = Some(std::time::Instant::now()); } else { app.restore_hold = None; app.archive_modal = None; } }
+        else if !app.archive_list.is_empty() && row >= y0 + 8 && row < y0 + 8 + lh { let skip = app.archive_cursor.saturating_sub((lh as usize).saturating_sub(1));
+            let idx = skip + (row - (y0 + 8)) as usize; if idx < app.archive_list.len() { app.archive_cursor = idx; if col >= x0 + mw.saturating_sub(7) { app.delete_selected_archive(); } } }
         return true;
     }
     false
 }
 
 fn click_export(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.modal == Some(crate::app::Modal::Export) { let (x0, y0, mw, mh) = mrect(66, 74, w, h); if row + 1 == y0 + mh && col >= x0 && col < x0 + mw { app.include_directives = !app.include_directives; } else if let Some(idx) = list_modal_index(col, row, w, h, 66, 74, app.nodes.len()) { app.export_cursor = idx; app.toggle_export_check(idx); } else if !in_box(col, row, (x0, y0, mw, mh)) { app.modal = None; } return true; }
+    if app.modal == Some(crate::app::Modal::Export) {
+        let (x0, y0, mw, mh) = mrect(66, 74, w, h);
+        if row + 1 == y0 + mh && col >= x0 && col < x0 + mw {
+            app.include_directives = !app.include_directives;
+        } else if let Some(idx) = list_modal_index(col, row, w, h, (66, 74, app.nodes.len(), app.export_cursor, 1)) {
+            app.export_cursor = idx;
+            app.toggle_export_check(idx);
+        } else if !in_box(col, row, (x0, y0, mw, mh)) {
+            app.modal = None;
+        } return true;
+    }
     false
 }
 
 fn click_log(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.modal == Some(crate::app::Modal::Log) { if let Some(idx) = list_modal_index(col, row, w, h, 86, 76, app.cmd_logs.len()) { app.log_cursor = idx; app.toggle_log_expand(None); } else if !in_box(col, row, mrect(86, 76, w, h)) { app.modal = None; app.log_expanded = None; app.log_scroll = 0; app.unseen_logs.clear(); } return true; }
+    if app.modal == Some(crate::app::Modal::Log) { if let Some(idx) = list_modal_index(col, row, w, h, (86, 76, app.cmd_logs.len(), app.log_cursor, 3)) { app.log_cursor = idx; app.toggle_log_expand(None);
+        } else if !in_box(col, row, mrect(86, 76, w, h)) { app.modal = None; app.log_expanded = None; app.log_scroll = 0; app.unseen_logs.clear(); } return true; }
     false
 }
 
@@ -340,7 +420,41 @@ fn click_cargo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if app.modal == Some(crate::app::Modal::Cargo) {
         if app.cargo_output.is_some() {
             let (x0, y0, mw, mh) = mrect(78, 74, w, h); let ok = app.cargo_output.as_ref().map(|(_, ok, _)| *ok).unwrap_or(false) && app.cargo_running.is_none();
-            if app.cargo_running.is_none() && row + 1 == y0 + mh && col >= x0 && col < x0 + mw { if let Some((c, _, out)) = app.cargo_output.clone() { let can_fix = !ok && crate::autofix::repair_cargo_error(&out, &c).is_some(); let items = crate::modals::cargo_bottom_buttons(&c, ok, can_fix); let tw_b: usize = items.iter().map(|(_, l)| l.chars().count()).sum::<usize>() + items.len().saturating_sub(1) * 3; let mut cx = x0 + (mw.saturating_sub(tw_b as u16)) / 2; for (i, (act, lbl)) in items.iter().enumerate() { if i > 0 { cx += 3; } let bw = lbl.chars().count() as u16; if col >= cx && col < cx + bw { match act { 'c' => app.copy_cargo_output(), 'b' => { app.cargo_output = None; } 'r' if ok => app.execute_built_binary(false), 'p' if ok => app.execute_built_binary(true), 'u' if ok => { app.cargo_cursor = 2; app.run_selected_cargo(); } 'm' if ok => { app.cargo_output = None; app.open_makepkg_modal(); } 'r' => app.launch_custom_cargo(c), 'a' => { app.try_autofix_cargo(); } _ => {} } break; } cx += bw; } } } else if !in_box(col, row, (x0, y0, mw, mh)) { if app.cargo_running.is_some() { app.confirm_cancel_cargo = true; } else { app.cancel_cargo(); } }
+            if app.cargo_running.is_none() && row + 1 == y0 + mh && col >= x0 && col < x0 + mw {
+                if let Some((c, _, out)) = app.cargo_output.clone() {
+                    let can_fix = !ok && crate::autofix::repair_cargo_error(&out, &c).is_some();
+                    let items = crate::modals::cargo_bottom_buttons(&c, ok, can_fix);
+                    let tw_b: usize = items.iter().map(|(_, l)| l.chars().count()).sum::<usize>() + items.len().saturating_sub(1) * 3;
+                    let mut cx = x0 + (mw.saturating_sub(tw_b as u16)) / 2;
+                    for (i, (act, lbl)) in items.iter().enumerate() {
+                        if i > 0 {
+                            cx += 3;
+                        } let bw = lbl.chars().count() as u16;
+                        if col >= cx && col < cx + bw {
+                            match act {
+                                'c' => app.copy_cargo_output(), 'b' => {
+                                    app.cargo_output = None;
+                                } 'r' if ok => app.execute_built_binary(false), 'p' if ok => app.execute_built_binary(true), 'u' if ok => {
+                                    app.cargo_cursor = 2;
+                                    app.run_selected_cargo();
+                                } 'm' if ok => {
+                                    app.cargo_output = None;
+                                    app.open_makepkg_modal();
+                                } 'r' => app.launch_custom_cargo(c), 'a' => {
+                                    app.try_autofix_cargo();
+                                } _ => {
+                                }
+                            } break;
+                        } cx += bw;
+                    }
+                }
+            } else if !in_box(col, row, (x0, y0, mw, mh)) {
+                if app.cargo_running.is_some() {
+                    app.confirm_cancel_cargo = true;
+                } else {
+                    app.cancel_cargo();
+                }
+            }
             
         } else {
             let (mw, mh) = (56u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2);
@@ -353,7 +467,7 @@ fn click_cargo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 }
 
 fn click_todo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.modal == Some(crate::app::Modal::Todo) { if let Some(idx) = list_modal_index(col, row, w, h, 68, 52, app.todo_items.len()) { app.todo_cursor = idx; } else if !in_box(col, row, mrect(68, 52, w, h)) { app.modal = None; } return true; }
+    if app.modal == Some(crate::app::Modal::Todo) { if let Some(idx) = list_modal_index(col, row, w, h, (68, 52, app.todo_items.len(), app.todo_cursor, 3)) { app.todo_cursor = idx; } else if !in_box(col, row, mrect(68, 52, w, h)) { app.modal = None; } return true; }
     false
 }
 

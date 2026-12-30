@@ -11,31 +11,46 @@ use ratatui::Frame;
 
 pub(super) const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+pub(super) fn cursor_spans(text: &str, cursor: usize) -> (String, String, String) { let chars: Vec<char> = text.chars().collect(); let pos = cursor.min(chars.len()); (chars[..pos].iter().collect(),
+    chars.get(pos).map(|c| c.to_string()).unwrap_or_else(|| " ".into()), if pos < chars.len() { chars[pos + 1..].iter().collect() } else { String::new() }) }
+
 pub(super) fn render_text_editor_popup(frame: &mut Frame, title: String, text: &str, cursor: usize) {
     let ed_area = crate::ui::modal_area(frame, 72, 44);
-    let chars: Vec<char> = text.chars().collect(); let pos = cursor.min(chars.len());
-    let b: String = chars[..pos].iter().collect(); let cur_ch = chars.get(pos).map(|c| c.to_string()).unwrap_or_else(|| " ".into()); let a: String = if pos < chars.len() { chars[pos + 1..].iter().collect() } else { String::new() };
-    let body = vec![Line::from(""), Line::from(vec![Span::raw("  "), Span::styled(b, Theme::tree_file()), Span::styled(cur_ch, Theme::tree_selected()), Span::styled(a, Theme::tree_file())]), Line::from(""), Line::from(Span::styled("  ────────────────────────────────────────────────────────────", Theme::border_inactive())), Line::from(Span::styled("  [←/→/Début/Fin] Curseur • [Ctrl+V] Coller • [Entrée] Valider • [Esc] Annuler", Theme::line_number()))];
+    let (b, cur_ch, a) = cursor_spans(text, cursor);
+        let body = vec![Line::from(""),
+        Line::from(vec![Span::raw("  "), Span::styled(b, Theme::tree_file()), Span::styled(cur_ch, Theme::tree_selected()), Span::styled(a, Theme::tree_file())]),
+        Line::from(""),
+        Line::from(Span::styled("  ────────────────────────────────────────────────────────────", Theme::border_inactive())),
+    Line::from(Span::styled("  [←/→/Début/Fin] Curseur • [Ctrl+V] Coller • [Entrée] Valider • [Esc] Annuler", Theme::line_number()))];
     frame.render_widget(Paragraph::new(body).wrap(ratatui::widgets::Wrap { trim: false }).block(crate::ui::modal_block(Span::styled(title, Theme::border_active()), Theme::border_active(), true)), ed_area);
 }
 
 pub fn render_cancel_cargo_popup(frame: &mut Frame, cmd: &str) {
     let area = crate::ui::modal_area(frame, 58, 36);
     let clean = cmd.replace(" --color never", "");
-    let lines = vec![Line::from(""), Line::from(vec![Span::styled("Interrompre la commande : ", Theme::tree_file()), Span::styled(clean, Theme::warn())]), Line::from(""), Line::from(vec![Span::styled("[Entrée / O]", Theme::tree_selected()), Span::styled(" - Arrêter et fermer    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Continuer", Theme::line_number())])];
+    let lines = vec![Line::from(""), Line::from(vec![Span::styled("Interrompre la commande : ", Theme::tree_file()), Span::styled(clean, Theme::warn())]), Line::from(""),
+        Line::from(vec![Span::styled("[Entrée / O]", Theme::tree_selected()), Span::styled(" - Arrêter et fermer    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()),
+        Span::styled(" - Continuer", Theme::line_number())])];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚠ Commande en cours ", Theme::warn()), Theme::warn(), true)), area);
 }
 
 pub fn render_quit_popup(frame: &mut Frame) {
     let area = crate::ui::modal_area(frame, 50, 34);
-    let lines = vec![Line::from(""), Line::from(Span::styled("Voulez-vous vraiment quitter Sourcerer ?", Theme::tree_file())), Line::from(""), Line::from(vec![Span::styled("[Q]", Theme::tree_selected()), Span::styled(" - Quitter", Theme::tree_file())]), Line::from(vec![Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Annuler", Theme::line_number())])];
+    let lines = vec![Line::from(""), Line::from(Span::styled("Voulez-vous vraiment quitter Sourcerer ?", Theme::tree_file())), Line::from(""), Line::from(vec![Span::styled("[Q]",
+        Theme::tree_selected()), Span::styled(" - Quitter", Theme::tree_file())]), Line::from(vec![Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Annuler", Theme::line_number())])];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⏻ Confirmation ", Theme::border_active()), Theme::border_active(), true)), area);
 }
 
 pub fn render_delete_popup(frame: &mut Frame, path: &std::path::Path) {
     let area = crate::ui::modal_area(frame, 56, 38);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-    let lines = vec![Line::from(""), Line::from(vec![Span::styled("Supprimer définitivement : ", Theme::tree_file()), Span::styled(name, Theme::tree_dir())]), Line::from(""), Line::from(Span::styled("──────────────────────────────", Theme::border_inactive())), Line::from(""), Line::from(vec![Span::styled("  [ Suppr / Entrée ]  ", Theme::tree_selected()), Span::styled("│ Confirmer", Theme::tree_file())]), Line::from(vec![Span::styled("  [  Autre touche  ]  ", Theme::tree_dir()), Span::styled("│ Annuler", Theme::line_number())])];
+        let lines = vec![Line::from(""),
+        Line::from(vec![Span::styled("Supprimer définitivement : ", Theme::tree_file()), Span::styled(name, Theme::tree_dir())]),
+        Line::from(""),
+        Line::from(Span::styled("──────────────────────────────", Theme::border_inactive())),
+        Line::from(""),
+        Line::from(vec![Span::styled("  [ Suppr / Entrée ]  ", Theme::tree_selected()), Span::styled("│ Confirmer", Theme::tree_file())]),
+    Line::from(vec![Span::styled("  [  Autre touche  ]  ", Theme::tree_dir()), Span::styled("│ Annuler", Theme::line_number())])];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" 🗑 Suppression ", Theme::border_active()), Theme::border_active(), true)), area);
 }
 

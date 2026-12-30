@@ -58,7 +58,7 @@ pub fn spawn_watcher() -> Receiver<ClipEvent> {
                                 let msg = body.strip_prefix("TODO:").unwrap_or("").trim();
                                 if !msg.is_empty() { let _ = tx.send(ClipEvent::CommitTag { hash: h, msg: msg.into() }); }
                             } else { let _ = tx.send(ClipEvent::Incomplete { hash: h }); }
-                        } else if let Some(start) = tr.find("BIP FORCE #").or_else(|| tr.find("BIP RETOUR")).or_else(|| tr.find("BIP #")).or_else(|| tr.find("cls;")) {
+                        } else if let Some(start) = ["BIP FORCE #", "BIP RETOUR", "BIP #", "cls;"].iter().filter_map(|pat| tr.match_indices(pat).find(|(i, _)| *i == 0 || tr.as_bytes()[i - 1] == 10).map(|(i, _)| i)).min() {
                             let c = tr[start..].trim();
                             let _ = tx.send(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into() } } else { ClipEvent::Incomplete { hash: h } });
                         }

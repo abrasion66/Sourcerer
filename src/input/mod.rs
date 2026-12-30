@@ -9,7 +9,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
 pub(super) fn config_cat_rows(cat: usize) -> usize { match cat { 0 | 3 => 4, 2 => 3, 4 => 1, _ => 2 } }
-pub(super) fn list_modal_index(col: u16, row: u16, w: u16, h: u16, px: u16, py: u16, len: usize) -> Option<usize> { let (x0, y0, mw, mh) = mrect(px, py, w, h); if col > x0 && col < x0 + mw.saturating_sub(1) && row > y0 && row < y0 + mh.saturating_sub(1) { let idx = (row - y0 - 1) as usize; if idx < len { return Some(idx); } } None }
+pub(super) fn list_offset(cur: usize, view_h: usize, margin: usize) -> usize { cur.saturating_sub(view_h.saturating_sub(margin)) }
+pub(super) fn list_modal_index(col: u16, row: u16, w: u16, h: u16, spec: (u16, u16, usize, usize, usize)) -> Option<usize> { let (px, py, len, cur, margin) = spec; let (x0, y0, mw, mh) = mrect(px, py, w, h);
+    if col > x0 && col < x0 + mw.saturating_sub(1) && row > y0 && row < y0 + mh.saturating_sub(1) { let idx = list_offset(cur, mh.saturating_sub(2) as usize, margin) + (row - y0 - 1) as usize; if idx < len { return Some(idx); } } None }
 pub(super) fn cycle(val: usize, len: usize, delta: isize) -> usize { if len == 0 { 0 } else { (val as isize + delta).rem_euclid(len as isize) as usize } }
 pub(super) fn in_box(col: u16, row: u16, b: (u16, u16, u16, u16)) -> bool { col >= b.0 && col < b.0 + b.2 && row >= b.1 && row < b.1 + b.3 }
 pub(super) fn mrect(px: u16, py: u16, w: u16, h: u16) -> (u16, u16, u16, u16) { let r = centered_rect(px, py, Rect::new(0, 0, w, h)); (r.x, r.y, r.width, r.height) }

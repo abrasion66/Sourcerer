@@ -2,19 +2,9 @@ use crate::clipboard::ram_dir;
 use std::fs;
 use std::path::Path;
 
-pub fn count_rust_stats(dir: &Path) -> (usize, usize) {
-    let Ok(rd) = fs::read_dir(dir) else { return (0, 0); };
-    let (mut files, mut loc) = (0, 0);
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() { let (f, l) = count_rust_stats(&p); files += f; loc += l; }
-        else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-            files += 1;
-            if let Ok(t) = fs::read_to_string(&p) { loc += t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).count(); }
-        }
-    }
-    (files, loc)
-}
+pub fn walk_rs(dir: &Path, out: &mut Vec<std::path::PathBuf>) { for e in fs::read_dir(dir).into_iter().flatten().flatten() { let p = e.path(); if e.file_type().map(|t| t.is_dir()).unwrap_or(false) { walk_rs(&p, out); } else if p.extension().and_then(|s| s.to_str()) == Some("rs") { out.push(p); } } }
+
+pub fn count_rust_stats(dir: &Path) -> (usize, usize) { let mut files = Vec::new(); walk_rs(dir, &mut files); let loc = files.iter().filter_map(|p| fs::read_to_string(p).ok()).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).count()).sum(); (files.len(), loc) }
 
 pub fn save_build_stat(project: &str, secs: f64, total_lines: usize, total_units: usize, link_secs: f64) {
     let path = ram_dir().join("sourcerer_build_stats.log");

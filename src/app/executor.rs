@@ -4,34 +4,25 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn is_read_cmd(clean: &str) -> bool { let bins = ["grep", "sed", "awk", "cat", "head", "tail", "rg", "find", "ls"]; let segs: Vec<&str> = clean.split(&[';', '&', '|']).map(str::trim).filter(|s| !s.is_empty()).collect(); !segs.is_empty() && !clean.contains('>') && segs.iter().all(|seg| bins.contains(&seg.split_whitespace().next().unwrap_or(""))) }
+fn is_read_cmd(clean: &str) -> bool { let bins = ["grep", "sed", "awk", "cat", "head", "tail", "rg", "find", "ls"]; let segs: Vec<&str> = clean.split(&[';', '&',
+    '|']).map(str::trim).filter(|s| !s.is_empty()).collect(); !segs.is_empty() && !clean.contains('>') && segs.iter().all(|seg| bins.contains(&seg.split_whitespace().next().unwrap_or(""))) }
 
 impl App {
+    fn mark_handled(&mut self, hash: u64) { self.handled_hashes.insert(hash); clipboard::save_hash(hash); }
+    fn current_log(&self) -> Option<CmdLog> { self.cmd_logs.get(self.log_cursor).cloned() }
     pub fn toggle_clip_viewer(&mut self) { self.close_all_modals();
         self.clip_scroll = 0; self.clip_contents = clipboard::read_both();
         self.clip_viewer = match self.clip_viewer { None | Some(ClipTab::Primary) => Some(ClipTab::Clipboard), Some(ClipTab::Clipboard) => Some(ClipTab::Primary) };
     }
     pub fn apply_pending_cmd(&mut self) {
+        if self.cargo_running.is_some() { self.status_message = "Cargo en cours, commande en attente".into(); return; }
         if let Some((hash, cmd)) = self.pending_cmd.take() {
-            self.handled_hashes.insert(hash); clipboard::save_hash(hash);
+            self.mark_handled(hash);
             if let Some(cargo_cmd) = Self::contains_cargo_cmd(&cmd) { self.launch_custom_cargo(cargo_cmd); } else { self.execute_auto_cmd(hash, cmd); }
         }
     }
-    pub fn dismiss_pending_cmd(&mut self) { if let Some((hash, _)) = self.pending_cmd.take() { self.handled_hashes.insert(hash); clipboard::save_hash(hash); self.status_message = "Commande ignorée".into(); } }
-    fn collect_rs_ram(dir: &std::path::Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
-        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() { Self::collect_rs_ram(&p, out); }
-            else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-                if let Ok(b) = fs::read(&p) { out.push((p, b)); }
-            }
-        }
-    }
-    fn snap_ram(&self) -> Vec<(PathBuf, Vec<u8>)> {
-        let mut out = Vec::new();
-        Self::collect_rs_ram(&self.root_dir.join("src"), &mut out);
-        out
-    }
+    pub fn dismiss_pending_cmd(&mut self) { if let Some((hash, _)) = self.pending_cmd.take() { self.mark_handled(hash); self.status_message = "Commande ignorée".into(); } }
+    fn snap_ram(&self) -> Vec<(PathBuf, Vec<u8>)> { let mut paths = Vec::new(); crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths); paths.into_iter().filter_map(|p| fs::read(&p).ok().map(|b| (p, b))).collect() }
     fn check_ram(&self, snap: &[(PathBuf, Vec<u8>)]) -> Option<String> {
         let mut hit = Vec::new();
         for (p, old) in snap {
@@ -44,13 +35,20 @@ impl App {
     }
     fn format_log_title(&self, cmd: &str) -> (String, String) {
         let tr_cmd = cmd.strip_prefix("cls;").unwrap_or(cmd).trim();
-        let (raw_title, raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR ERREUR #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR SORTIE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR COMMANDE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR DIFF #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR #")))))).or_else(|| tr_cmd.strip_prefix("BIP #")) {
+            let (raw_title,
+            raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #")
+                .or_else(|| tr_cmd.strip_prefix("BIP RETOUR ERREUR #")
+                .or_else(|| tr_cmd.strip_prefix("BIP RETOUR SORTIE #")
+                .or_else(|| tr_cmd.strip_prefix("BIP RETOUR COMMANDE #")
+                .or_else(|| tr_cmd.strip_prefix("BIP RETOUR DIFF #")
+                .or_else(|| tr_cmd.strip_prefix("BIP RETOUR #"))))))
+                .or_else(|| tr_cmd.strip_prefix("BIP #")) {
             if let Some((ttl, code)) = rest.split_once(char::from(10)) { (Some(ttl.trim()), code.trim()) }
             else { (None, cmd.trim()) }
         } else { (None, tr_cmd) };
         let clean_title = raw_title.map(|s| s.trim_end_matches("# BIP").trim().to_string()).filter(|s| !s.is_empty());
         let mut files: Vec<String> = self.nodes.iter().filter(|n| !n.is_dir).filter_map(|n| {
-            let rel = n.path.strip_prefix(&self.root_dir).unwrap_or(&n.path).display().to_string();
+            let rel = self.rel_path(&n.path);
             if raw_clean.contains(&rel) { Some(rel) } else { None }
         }).collect();
         for tok in raw_clean.split(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | '.' | '_' | '-')) {
@@ -68,7 +66,8 @@ impl App {
         };
         (label.chars().take(240).collect(), raw_clean.trim_end_matches("# BIP").trim().to_string())
     }
-    fn push_cmd_log(&mut self, id: usize, ok: bool, sanitized: bool, preview: String, error_output: String) { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok, sanitized, restored: false, reverted: false, duplicate: false, preview, error_output }); if self.cmd_logs.len() > 50 { self.cmd_logs.truncate(50); } }
+    fn push_cmd_log(&mut self, id: usize, ok: bool, sanitized: bool, preview: String, error_output: String) { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok, sanitized,
+        restored: false, reverted: false, duplicate: false, preview, error_output }); if self.cmd_logs.len() > 50 { self.cmd_logs.truncate(50); } }
     fn mark_modified_in(&mut self, text: &str, state: u8) { for n in &self.nodes { if !n.is_dir && text.contains(&n.name) { self.modified_files.insert(n.path.clone(), state); } } }
     fn finish_log(&mut self, kind: u8, msg: String, status: Option<String>) {
         self.persist_logs(); self.refresh_view(); self.log_cursor = 0; self.log_scroll = 0;
@@ -81,7 +80,7 @@ impl App {
         if let Some(st) = status { self.status_message = st; }
     }
     pub fn execute_auto_cmd(&mut self, hash: u64, cmd: String) -> bool {
-        self.handled_hashes.insert(hash); clipboard::save_hash(hash);
+        self.mark_handled(hash);
         let (preview, raw_owned) = self.format_log_title(&cmd);
         let raw_clean = raw_owned.as_str();
         let id = self.cmd_logs.first().map(|l| l.id + 1).unwrap_or(1);
@@ -129,7 +128,7 @@ Sortie :
 
 Erreur :
 {stderr}") };
-                let branche = Command::new("git").args(["branch", "--show-current"]).current_dir(&self.root_dir).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+                let branche = crate::git::git_out(&self.root_dir, &["branch", "--show-current"]).unwrap_or_default();
                 let detail = format!("{detail}
 
 Code : {code}
@@ -141,11 +140,14 @@ Contexte : {} ({branche})", self.root_dir.display());
 Code", "Code") } else { detail };
                 self.push_cmd_log(id, ok, sanitized, preview.clone(), detail.clone());
                 let want_return = cmd.trim_start().starts_with("BIP RETOUR");
-                let detail_copy = if cmd.trim_start().starts_with("BIP RETOUR DIFF") { let d = Command::new("git").arg("diff").current_dir(&self.root_dir).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default(); format!("Titre :
+                let detail_copy = if cmd.trim_start().starts_with("BIP RETOUR DIFF") { let d = crate::git::git_out(&self.root_dir, &["diff"]).unwrap_or_default(); format!("Titre :
 {preview}
 
 Diff :
-{d}") } else if cmd.trim_start().starts_with("BIP RETOUR ERREUR") { let e = stderr.lines().filter(|l| { let s = l.trim_start(); s.starts_with("error") || s.starts_with("-->") || s.starts_with("|") }).collect::<Vec<_>>().join("\n"); let e = if e.is_empty() { stderr.clone() } else { e }; format!("Titre :
+{d}") } else if cmd.trim_start().starts_with("BIP RETOUR ERREUR") {
+                let e = stderr.lines().filter(|l| { let s = l.trim_start(); s.starts_with("error") || s.starts_with("-->") || s.starts_with("|") }).collect::<Vec<_>>().join("\n");
+                let e = if e.is_empty() { stderr.clone() } else { e };
+                format!("Titre :
 {preview}
 
 Erreur :
@@ -159,7 +161,8 @@ Sortie :
 Commande :
 {clean}") } else { detail.clone() };
                 let bypass = std::mem::take(&mut self.force_next) || cmd.trim_start().starts_with("BIP FORCE #");
-                if let Some(f) = if bypass { None } else { self.check_ram(&snap) } { for part in f.split(", ") { self.modified_files.insert(self.root_dir.join(part), 1); } if let Some(l) = self.cmd_logs.first_mut() { l.ok = false; l.restored = true; l.error_output = format!("🛡 Bouclier RAM : {f} restauré depuis la mémoire.
+                if let Some(f) = if bypass { None } else { self.check_ram(&snap) } { for part in f.split(", ") { self.modified_files.insert(self.root_dir.join(part), 1);
+                    } if let Some(l) = self.cmd_logs.first_mut() { l.ok = false; l.restored = true; l.error_output = format!("🛡 Bouclier RAM : {f} restauré depuis la mémoire.
 
 {}", l.error_output); } self.finish_log(3, format!("Bouclier RAM : {f} restauré → copié 1er + 2e"), None); return false; }
                 let mut changed = Vec::new();
@@ -187,7 +190,7 @@ Commande :
         }
     }
     pub fn autofix_selected_log(&mut self) {
-        let Some(entry) = self.cmd_logs.get(self.log_cursor).cloned() else { return; };
+        let Some(entry) = self.current_log() else { return; };
         let Some((repaired, reason)) = crate::autofix::repair_failed_cmd(&entry.error_output, &self.project_bin_name()) else {
             self.status_message = "⚠ Aucune réparation automatique disponible pour cette entrée".into();
             return;
@@ -202,7 +205,7 @@ Commande :
     }
     pub fn force_replay_selected_log(&mut self) { self.force_next = true; self.replay_selected_log(); }
     pub fn replay_selected_log(&mut self) {
-        let Some(entry) = self.cmd_logs.get(self.log_cursor).cloned() else { return; };
+        let Some(entry) = self.current_log() else { return; };
         let cmd = crate::autofix::extract_cmd(&entry.error_output);
         let to_run = if cmd.is_empty() { entry.preview.clone() } else { cmd };
         let norm_h = clipboard::hash_str(&to_run.split_whitespace().collect::<Vec<_>>().join(" "));
@@ -219,7 +222,7 @@ Commande :
             let ops = crate::ui::compute_diff_ops(old_lines, &new_lines);
             let show: Vec<bool> = (0..ops.len()).map(|i| ops[i.saturating_sub(3)..=(i + 3).min(ops.len() - 1)].iter().any(|op| op.0 != 0)).collect();
             if !show.iter().any(|&b| b) { continue; }
-            let rel = path.strip_prefix(&self.root_dir).unwrap_or(path).display();
+            let rel = self.rel_path(path);
             out.push_str(&format!("--- a/{rel}{nl}+++ b/{rel}{nl}"));
             let mut prev_shown = true;
             for (idx, (st, lno, line)) in ops.into_iter().enumerate() {
@@ -236,9 +239,7 @@ Commande :
     pub fn copy_session_diff(&mut self) {
         let mut diffs = self.format_unified_diffs();
         if diffs.is_empty() {
-            if let Ok(out) = Command::new("git").args(["diff", "HEAD"]).current_dir(&self.root_dir).output() {
-                if out.status.success() { diffs = String::from_utf8_lossy(&out.stdout).into_owned(); }
-            }
+            if let Some(d) = crate::git::git_out(&self.root_dir, &["diff", "HEAD"]) { diffs = d; }
         }
         if diffs.trim().is_empty() {
             self.status_message = "ℹ Aucune modification en cours (diff vide)".into();
@@ -291,7 +292,7 @@ Commande :
     pub fn ask_delete_selected_node(&mut self) { if self.active_pane == ActivePane::Tree { if let Some(n) = self.nodes.get(self.selected_index) { self.confirm_delete = Some(n.path.clone()); } } }
     pub fn execute_delete_node(&mut self) {
         let Some(path) = self.confirm_delete.take() else { return; };
-        let res = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        let res = if fs::symlink_metadata(&path).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false) { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
         match res { Ok(()) => { self.refresh_view(); self.status_message = "✓ Élément supprimé".into(); } Err(e) => { self.status_message = format!("Erreur suppression : {e}"); } }
     }
 

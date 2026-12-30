@@ -6,7 +6,14 @@ use crossterm::execute;
 use std::os::unix::process::CommandExt;
 use std::{env, io::{self, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, thread, time::Duration};
 
-fn init_terminal() -> ratatui::DefaultTerminal { let term = ratatui::init(); let _ = execute!(io::stdout(), EnableMouseCapture); let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_EVENT_TYPES | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)); let _ = write!(io::stdout(), "\u{1b}[?1003h\u{1b}[?1006h"); let _ = io::stdout().flush(); term }
+fn init_terminal() -> ratatui::DefaultTerminal {
+    let term = ratatui::init();
+    let _ = execute!(io::stdout(), EnableMouseCapture);
+    let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_EVENT_TYPES | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES));
+    let _ = write!(io::stdout(), "\u{1b}[?1003h\u{1b}[?1006h");
+    let _ = io::stdout().flush();
+    term
+}
 
 fn restore_terminal() {
     let _ = write!(io::stdout(), "\u{1b}[?1003l\u{1b}[?1006l");
@@ -205,11 +212,11 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                 ClipEvent::ValidCommand { hash, cmd } => {
                     if let Some(cargo_cmd) = App::contains_cargo_cmd(&cmd) {
                         let auto_ok = cargo_cmd.starts_with("cargo clippy") || cargo_cmd.starts_with("cargo test") || cargo_cmd.starts_with("cargo check");
-                        if auto_ok && !app.handled_hashes.contains(&hash) {
+                        if auto_ok && app.cargo_running.is_none() && !app.handled_hashes.contains(&hash) {
                             app.handled_hashes.insert(hash); clipboard::save_hash(hash);
                             app.cargo_return_pending = cmd.trim_start().starts_with("BIP RETOUR");
                             app.launch_custom_cargo(cargo_cmd);
-                        } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
+                        } else if auto_ok && app.cargo_running.is_some() && !app.handled_hashes.contains(&hash) { app.status_message = format!("Cargo en cours, recopie apres : {cargo_cmd}"); } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
                             app.pending_cmd = Some((hash, cmd)); app.status_message = format!("Confirmer : {cargo_cmd} ?"); play_alert_sound(app.sound_mode, false);
                         }
                     }
@@ -240,7 +247,8 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             }
         }
         if let Some(t0) = app.restore_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.restore_hold = None; app.git_hold = None; app.restore_selected_archive(); } }
-        if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None; match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => {
+        if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None;
+            match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => {
             if let Some(msg) = app.saved_commits.first().cloned() {
                 app.saved_commits.clear();
                 crate::clipboard::save_lines("commits", &app.project_bin_name(), &app.saved_commits);

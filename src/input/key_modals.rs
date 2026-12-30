@@ -25,12 +25,56 @@ pub(super) fn handle_modal_key(app: &mut App, k: KeyEvent) -> bool {
 }
 
 fn key_startup(app: &mut App, k: KeyEvent) -> bool {
-    if let Some(cur) = app.startup_picker { match k.code { KeyCode::Esc => { let dir = app.root_dir.clone(); app.startup_picker = None; app.switch_project(dir); } KeyCode::Up => app.startup_picker = Some(cycle(cur, app.projects_cache.len(), -1)), KeyCode::Down => app.startup_picker = Some(cycle(cur, app.projects_cache.len(), 1)), KeyCode::Enter => { if let Some((_, dir)) = app.projects_cache.get(cur).cloned() { app.startup_picker = None; app.switch_project(dir); } } _ => {} } return true; }
+    if let Some(cur) = app.startup_picker {
+        match k.code {
+            KeyCode::Esc => {
+                let dir = app.root_dir.clone();
+                app.startup_picker = None;
+                app.switch_project(dir);
+            } KeyCode::Up => app.startup_picker = Some(cycle(cur, app.projects_cache.len(), -1)), KeyCode::Down => app.startup_picker = Some(cycle(cur, app.projects_cache.len(), 1)), KeyCode::Enter => {
+                if let Some((_, dir)) = app.projects_cache.get(cur).cloned() {
+                    app.startup_picker = None;
+                    app.switch_project(dir);
+                }
+            } _ => {
+            }
+        } return true;
+    }
     false
 }
 
 fn key_makepkg(app: &mut App, k: KeyEvent) -> bool {
-    if let Some(c) = app.makepkg_modal { match k.code { KeyCode::Esc | KeyCode::Char('q'|'Q') => app.makepkg_modal = None, KeyCode::Up => app.makepkg_modal = Some(cycle(c, 6, -1)), KeyCode::Down => app.makepkg_modal = Some(cycle(c, 6, 1)), KeyCode::Char('1') => { app.makepkg_modal = None; app.run_makepkg_install(0); } KeyCode::Char('2') => { app.makepkg_modal = None; app.run_makepkg_install(1); } KeyCode::Char('3') => { app.makepkg_modal = None; app.run_makepkg_install(2); } KeyCode::Char('4') => { app.makepkg_modal = None; app.run_makepkg_install(3); } KeyCode::Char('5') => { app.makepkg_modal = None; app.run_makepkg_install(4); } KeyCode::Char('6') => { app.makepkg_modal = None; app.install_desktop_only(); } KeyCode::Enter => { app.makepkg_modal = None; if c == 5 { app.install_desktop_only(); } else { app.run_makepkg_install(c); } } _ => {} } return true; }
+    if let Some(c) = app.makepkg_modal {
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q'|'Q') => app.makepkg_modal = None, KeyCode::Up => app.makepkg_modal = Some(cycle(c, 6, -1)), KeyCode::Down => app.makepkg_modal = Some(cycle(c, 6, 1)), KeyCode::Char('1') => {
+                app.makepkg_modal = None;
+                app.run_makepkg_install(0);
+            } KeyCode::Char('2') => {
+                app.makepkg_modal = None;
+                app.run_makepkg_install(1);
+            } KeyCode::Char('3') => {
+                app.makepkg_modal = None;
+                app.run_makepkg_install(2);
+            } KeyCode::Char('4') => {
+                app.makepkg_modal = None;
+                app.run_makepkg_install(3);
+            } KeyCode::Char('5') => {
+                app.makepkg_modal = None;
+                app.run_makepkg_install(4);
+            } KeyCode::Char('6') => {
+                app.makepkg_modal = None;
+                app.install_desktop_only();
+            } KeyCode::Enter => {
+                app.makepkg_modal = None;
+                if c == 5 {
+                    app.install_desktop_only();
+                } else {
+                    app.run_makepkg_install(c);
+                }
+            } _ => {
+            }
+        } return true;
+    }
     false
 }
 
@@ -48,7 +92,26 @@ fn key_menu(app: &mut App, k: KeyEvent) -> bool {
     if let Some(m) = app.menu_open {
         let sep_idx = if m == 2 { Some(app.projects_cache.len().max(1)) } else { None };
         let len = if let Some(s) = sep_idx { s + 2 } else { App::menu_items(m).len() };
-        match k.code { KeyCode::Esc => { app.menu_open = None; app.menu_search.clear(); } KeyCode::Backspace if m != 2 => app.menu_backspace(), KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => match c.to_ascii_lowercase() as u32 { 116 => app.open_menu(0), 97 => app.open_menu(1), 112 => app.open_menu(2), 103 => app.open_git_dialog(), 99 => app.open_menu(4), _ => {} }, KeyCode::Char(c) if m != 2 && c.is_alphabetic() && !k.modifiers.contains(KeyModifiers::CONTROL) => app.menu_typeahead(c), KeyCode::Left => app.open_menu((m + 2) % 3), KeyCode::Right => app.open_menu((m + 1) % 3), KeyCode::Up => { app.menu_item = cycle(app.menu_item, len, -1); if Some(app.menu_item) == sep_idx { app.menu_item = cycle(app.menu_item, len, -1); } } KeyCode::Down => { app.menu_item = cycle(app.menu_item, len, 1); if Some(app.menu_item) == sep_idx { app.menu_item = cycle(app.menu_item, len, 1); } } KeyCode::Enter => app.execute_menu_item(), _ => {} }
+        match k.code {
+            KeyCode::Esc => {
+                app.menu_open = None;
+                app.menu_search.clear();
+            } KeyCode::Backspace if m != 2 => app.menu_backspace(), KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => match c.to_ascii_lowercase() as u32 {
+                116 => app.open_menu(0), 97 => app.open_menu(1), 112 => app.open_menu(2), 103 => app.open_git_dialog(), 99 => app.open_menu(4), _ => {
+                }
+            }, KeyCode::Char(c) if m != 2 && c.is_alphabetic() && !k.modifiers.contains(KeyModifiers::CONTROL) => app.menu_typeahead(c), KeyCode::Left => app.open_menu((m + 2) % 3), KeyCode::Right => app.open_menu((m + 1) % 3), KeyCode::Up => {
+                app.menu_item = cycle(app.menu_item, len, -1);
+                if Some(app.menu_item) == sep_idx {
+                    app.menu_item = cycle(app.menu_item, len, -1);
+                }
+            } KeyCode::Down => {
+                app.menu_item = cycle(app.menu_item, len, 1);
+                if Some(app.menu_item) == sep_idx {
+                    app.menu_item = cycle(app.menu_item, len, 1);
+                }
+            } KeyCode::Enter => app.execute_menu_item(), _ => {
+            }
+        }
         return true;
     }
     false
@@ -73,7 +136,17 @@ fn key_config_gh(app: &mut App, k: KeyEvent) -> bool {
     if let Some((ref mut txt, ref mut cur)) = app.config_gh_edit {
         match k.code {
             KeyCode::Esc => { app.config_gh_edit = None; }
-            KeyCode::Enter => { let u = txt.trim().to_string(); app.config_gh_edit = None; app.github_user = u.clone(); app.save_cfg(); if !u.is_empty() && crate::git::is_repo(&app.root_dir) { let url = format!("https://github.com/{u}/{}.git", app.project_bin_name()); let _ = crate::git::set_remote(&app.root_dir, &url); app.git_remote_cache = crate::git::remote_url(&app.root_dir); } app.status_message = format!("✓ Utilisateur GitHub : {}", app.github_user); }
+            KeyCode::Enter => {
+                let u = txt.trim().to_string();
+                app.config_gh_edit = None;
+                app.github_user = u.clone();
+                app.save_cfg();
+                if !u.is_empty() && crate::git::is_repo(&app.root_dir) {
+                    let url = format!("https://github.com/{u}/{}.git", app.project_bin_name());
+                    let _ = crate::git::set_remote(&app.root_dir, &url);
+                    app.git_remote_cache = crate::git::remote_url(&app.root_dir);
+                } app.status_message = format!("✓ Utilisateur GitHub : {}", app.github_user);
+            }
             _ => { edit_line_key(&k, txt, cur, false); }
         }
         return true;
@@ -160,7 +233,8 @@ fn key_git(app: &mut App, k: KeyEvent) -> bool {
             KeyCode::Char('2') if *tab == GitTab::Status => app.sort_git_status(1),
             KeyCode::Char('3') if *tab == GitTab::Status => app.sort_git_status(2),
             KeyCode::Char('4') if *tab == GitTab::Status => app.sort_git_status(3),
-            KeyCode::Up if app.git_right_focus && *tab == GitTab::Status => { let len = app.git_status_data.as_ref().map(|(_, r, _, _)| r.len()).unwrap_or(0); App::nav_list(&mut app.git_stage_cursor, len, -1); if app.git_stage_cursor < app.git_status_scroll { app.git_status_scroll = app.git_stage_cursor; } }
+            KeyCode::Up if app.git_right_focus && *tab == GitTab::Status => { let len = app.git_status_data.as_ref().map(|(_, r, _, _)| r.len()).unwrap_or(0); App::nav_list(&mut app.git_stage_cursor,
+                len, -1); if app.git_stage_cursor < app.git_status_scroll { app.git_status_scroll = app.git_stage_cursor; } }
             KeyCode::Down if app.git_right_focus && *tab == GitTab::Status => { let len = app.git_status_data.as_ref().map(|(_, r, _, _)| r.len()).unwrap_or(0); App::nav_list(&mut app.git_stage_cursor, len, 1); }
             KeyCode::Char(' ') if *tab == GitTab::Status => app.toggle_git_stage_at(app.git_stage_cursor),
             KeyCode::Char('a' | 'A') if *tab == GitTab::Status => app.toggle_all_git_stage(),
@@ -195,9 +269,26 @@ fn key_archive(app: &mut App, k: KeyEvent) -> bool {
     if let Some((_, _, ref mut suffix, ref mut cursor, _)) = app.archive_modal {
         let len = suffix.chars().count(); *cursor = (*cursor).min(len);
         match k.code {
-            KeyCode::Esc => { app.restore_hold = None; app.archive_modal = None; } KeyCode::Enter => match app.archive_btn { 0 => { app.restore_hold = None; app.confirm_project_archive(); } 1 if !app.archive_list.is_empty() => { app.restore_hold.get_or_insert_with(std::time::Instant::now); } _ => { app.restore_hold = None; app.archive_modal = None; } }, KeyCode::Char('r' | 'R') if k.modifiers.contains(KeyModifiers::ALT) && !app.archive_list.is_empty() => { app.restore_hold.get_or_insert_with(std::time::Instant::now); }
-            KeyCode::Left => { app.archive_btn = if app.archive_btn == 0 { 2 } else if app.archive_btn == 2 && app.archive_list.is_empty() { 0 } else { app.archive_btn - 1 }; } KeyCode::Right => { app.archive_btn = if app.archive_btn == 2 { 0 } else if app.archive_btn == 0 && app.archive_list.is_empty() { 2 } else { app.archive_btn + 1 }; }
-            KeyCode::Up => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), -1), KeyCode::Down => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), 1), KeyCode::PageUp => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), -12), KeyCode::PageDown => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), 12),
+            KeyCode::Esc => {
+                app.restore_hold = None;
+                app.archive_modal = None;
+            } KeyCode::Enter => match app.archive_btn {
+                0 => {
+                    app.restore_hold = None;
+                    app.confirm_project_archive();
+                } 1 if !app.archive_list.is_empty() => {
+                    app.restore_hold.get_or_insert_with(std::time::Instant::now);
+                } _ => {
+                    app.restore_hold = None;
+                    app.archive_modal = None;
+                }
+            }, KeyCode::Char('r' | 'R') if k.modifiers.contains(KeyModifiers::ALT) && !app.archive_list.is_empty() => {
+                app.restore_hold.get_or_insert_with(std::time::Instant::now);
+            }
+            KeyCode::Left => { app.archive_btn = if app.archive_btn == 0 { 2 } else if app.archive_btn == 2 && app.archive_list.is_empty() { 0 } else { app.archive_btn - 1 };
+                } KeyCode::Right => { app.archive_btn = if app.archive_btn == 2 { 0 } else if app.archive_btn == 0 && app.archive_list.is_empty() { 2 } else { app.archive_btn + 1 }; }
+            KeyCode::Up => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), -1), KeyCode::Down => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), 1),
+                KeyCode::PageUp => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), -12), KeyCode::PageDown => App::nav_list(&mut app.archive_cursor, app.archive_list.len(), 12),
             KeyCode::Delete if *cursor >= len => { app.delete_selected_archive(); } _ => { edit_line_key(&k, suffix, cursor, false); }
         }
         return true;
@@ -252,12 +343,39 @@ fn key_log(app: &mut App, k: KeyEvent) -> bool {
 }
 
 fn key_clip(app: &mut App, k: KeyEvent) -> bool {
-    if app.clip_viewer.is_some() { match k.code { KeyCode::F(2) => app.toggle_clip_viewer(), KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.clip_viewer = None, KeyCode::Up => App::nav_scroll(&mut app.clip_scroll, -1), KeyCode::Down => App::nav_scroll(&mut app.clip_scroll, 1), KeyCode::PageUp => App::nav_scroll(&mut app.clip_scroll, -15), KeyCode::PageDown => App::nav_scroll(&mut app.clip_scroll, 15), _ => {} } return true; }
+    if app.clip_viewer.is_some() {
+        match k.code {
+            KeyCode::F(2) => app.toggle_clip_viewer(), KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.clip_viewer = None, KeyCode::Up => App::nav_scroll(&mut app.clip_scroll, -1),
+                KeyCode::Down => App::nav_scroll(&mut app.clip_scroll, 1), KeyCode::PageUp => App::nav_scroll(&mut app.clip_scroll, -15), KeyCode::PageDown => App::nav_scroll(&mut app.clip_scroll, 15), _ => {
+            }
+        } return true;
+    }
     false
 }
 
 fn key_export(app: &mut App, k: KeyEvent) -> bool {
-    if app.modal == Some(crate::app::Modal::Export) { let sh = k.modifiers.contains(KeyModifiers::SHIFT); match k.code { KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.modal = None, KeyCode::Up => app.export_move(-1, sh), KeyCode::Down => app.export_move(1, sh), KeyCode::PageUp => app.export_move(-12, sh), KeyCode::PageDown => app.export_move(12, sh), KeyCode::Char(' ') => app.toggle_export_check(app.export_cursor), KeyCode::Char('d' | 'D') => app.include_directives = !app.include_directives, KeyCode::Char('a' | 'A') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_all_export(), KeyCode::Enter if k.modifiers.contains(KeyModifiers::CONTROL) => app.run_source_to_ram(), KeyCode::Char('c' | 'C') => app.run_source_to_ram(), KeyCode::Enter => app.run_source_to_text(), _ => {} } return true; }
+    if app.modal == Some(crate::app::Modal::Export) {
+        let sh = k.modifiers.contains(KeyModifiers::SHIFT);
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.modal = None,
+                KeyCode::Up => app.export_move(-1,
+            sh),
+                KeyCode::Down => app.export_move(1,
+            sh),
+                KeyCode::PageUp => app.export_move(-12,
+            sh),
+                KeyCode::PageDown => app.export_move(12,
+            sh),
+            KeyCode::Char(' ') => app.toggle_export_check(app.export_cursor),
+            KeyCode::Char('d' | 'D') => app.include_directives = !app.include_directives,
+            KeyCode::Char('a' | 'A') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_all_export(),
+            KeyCode::Enter if k.modifiers.contains(KeyModifiers::CONTROL) => app.run_source_to_ram(),
+            KeyCode::Char('c' | 'C') => app.run_source_to_ram(),
+            KeyCode::Enter => app.run_source_to_text(),
+                _ => {
+            }
+        } return true;
+    }
     false
 }
 
@@ -283,7 +401,8 @@ fn key_cargo(app: &mut App, k: KeyEvent) -> bool {
                 KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.modal = None,
                 KeyCode::Up => app.cargo_cursor = cycle(app.cargo_cursor, 4, -1), KeyCode::Down => app.cargo_cursor = cycle(app.cargo_cursor, 4, 1),
                 KeyCode::Enter => app.run_selected_cargo(),
-                KeyCode::Char('k' | 'K') => { app.cargo_cursor = 0; app.run_selected_cargo(); } KeyCode::Char('y' | 'Y') => { app.cargo_cursor = 1; app.run_selected_cargo(); } KeyCode::Char('b' | 'B') => { app.cargo_cursor = 2; app.run_selected_cargo(); } KeyCode::Char('t' | 'T') => { app.cargo_cursor = 3; app.run_selected_cargo(); } _ => {}
+                KeyCode::Char('k' | 'K') => { app.cargo_cursor = 0; app.run_selected_cargo(); } KeyCode::Char('y' | 'Y') => { app.cargo_cursor = 1; app.run_selected_cargo();
+                    } KeyCode::Char('b' | 'B') => { app.cargo_cursor = 2; app.run_selected_cargo(); } KeyCode::Char('t' | 'T') => { app.cargo_cursor = 3; app.run_selected_cargo(); } _ => {}
             }
         }
         return true;
