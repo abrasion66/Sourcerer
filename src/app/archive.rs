@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
+fn copy_tree(src: &std::path::Path, dst: &std::path::Path) -> bool { let md = match fs::symlink_metadata(src) { Ok(m) => m, Err(_) => return false }; if md.is_dir() && !md.file_type().is_symlink() { if fs::create_dir_all(dst).is_err() { return false; } match fs::read_dir(src) { Ok(rd) => rd.flatten().all(|e| copy_tree(&e.path(), &dst.join(e.file_name()))), Err(_) => false } } else { fs::copy(src, dst).is_ok() } }
+
 fn civil_from_days(days: i64) -> (i64, u64, u64) {
     let z = days + 719468;
     let era = z.div_euclid(146097);
@@ -83,7 +85,7 @@ impl App {
         let Some((name, path, _, _)) = self.archive_list.get(self.archive_cursor).cloned() else { self.status_message = "Aucune archive à restaurer".into(); return; };
         self.archive_modal = None; let root = self.root_dir.clone(); let (tx, rx) = mpsc::channel(); self.restore_rx = Some(rx); self.status_message = format!("⏳ Restauration : {name}...");
         std::thread::spawn(move || {
-            let tmp = root.join(".sourcerer_restore_tmp"); let _ = fs::remove_dir_all(&tmp); let _ = fs::create_dir_all(&tmp);
+            let tmp = crate::clipboard::ram_dir().join(format!("sourcerer_restore_{}", std::process::id())); let _ = fs::remove_dir_all(&tmp); let _ = fs::create_dir_all(&tmp);
             let p_str = path.display().to_string();
             let extracted = if name.ends_with(".7z") {
                 Command::new("7z").args(["x", "-aoa", &p_str, &format!("-o{}", tmp.display())]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
@@ -94,7 +96,7 @@ impl App {
                 if let Ok(rd) = fs::read_dir(&root) {
                     for e in rd.flatten() {
                         let n = e.file_name();
-                        if n == ".git" || n == "target" || n == ".sourcerer_restore_tmp" {
+                        if n == ".git" || n == "target" {
                             continue;
                         } let ep = e.path();
                         if fs::symlink_metadata(&ep).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false) {
@@ -106,7 +108,7 @@ impl App {
                 }
                 let (mut seen, mut moved) = (false, true); if let Ok(rd) = fs::read_dir(&tmp) {
                     for e in rd.flatten() {
-                        seen = true; if fs::rename(e.path(), root.join(e.file_name())).is_err() { moved = false; }
+                        seen = true; if !copy_tree(&e.path(), &root.join(e.file_name())) { moved = false; }
                     }
                 } seen && moved && root.join("Cargo.toml").is_file()
             };
@@ -127,7 +129,8 @@ impl App {
             }
         }
     }
-    pub fn purge_old_archives(&mut self) { self.refresh_last_archive(); let n = self.archive_list.len().saturating_sub(3); let mut ok = 0; for (_, path, _, _) in self.archive_list.iter().take(n) { if fs::remove_file(path).is_ok() { ok += 1; } } self.refresh_last_archive(); self.status_message = format!("🗑 {ok} archive(s) effacée(s), 3 locked gardées"); }
+    pub fn purge_count(len: usize) -> usize { len.saturating_sub(3) }
+    pub fn purge_old_archives(&mut self) { self.refresh_last_archive(); let n = Self::purge_count(self.archive_list.len()); let mut ok = 0; for (_, path, _, _) in self.archive_list.iter().take(n) { if fs::remove_file(path).is_ok() { ok += 1; } } self.refresh_last_archive(); self.status_message = format!("🗑 {ok} archive(s) effacée(s), 3 locked gardées"); }
     pub fn refresh_last_archive(&mut self) {
         let proj = self.project_bin_name();
         let mut found: Vec<(std::time::SystemTime, String, PathBuf, u64, String)> = Vec::new();
@@ -263,7 +266,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::fmt_sys_time;
+    use super::{fmt_sys_time, App};
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
@@ -274,5 +277,6 @@ mod tests {
 
         let summer = UNIX_EPOCH + Duration::from_secs(1784116800); // 2026-07-15 12:00:00 UTC -> 14:00:00 CEST
         assert_eq!(fmt_sys_time(summer, false), "15/07/2026 14:00:00");
+        assert_eq!(App::purge_count(0), 0); assert_eq!(App::purge_count(3), 0); assert_eq!(App::purge_count(10), 7);
     }
 }

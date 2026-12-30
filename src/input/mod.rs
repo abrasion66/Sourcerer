@@ -57,11 +57,12 @@ pub(super) fn edit_line_key(k: &KeyEvent, txt: &mut String, cur: &mut usize, all
 
 #[cfg(test)]
 mod tests {
-    use super::{config_cat_rows};
+    use super::{config_cat_rows, list_offset};
     #[test]
     fn test_input_helpers() {
         assert_eq!(config_cat_rows(0), 4);
         assert_eq!(config_cat_rows(1), 2);
         assert_eq!(config_cat_rows(2), 3);
+        assert_eq!(list_offset(0, 20, 1), 0); assert_eq!(list_offset(19, 20, 1), 0); assert_eq!(list_offset(25, 20, 1), 6); assert_eq!(list_offset(25, 20, 3), 8);
     }
 }

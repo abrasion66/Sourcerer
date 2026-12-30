@@ -68,8 +68,7 @@ impl App {
     }
     fn push_cmd_log(&mut self, id: usize, ok: bool, sanitized: bool, preview: String, error_output: String) { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok, sanitized,
         restored: false, reverted: false, duplicate: false, preview, error_output }); if self.cmd_logs.len() > 50 { self.cmd_logs.truncate(50); } }
-    fn mark_modified_in(&mut self, text: &str, state: u8) { for n in &self.nodes { if !n.is_dir && text.contains(&n.name) { self.modified_files.insert(n.path.clone(), state); } } }
-    fn finish_log(&mut self, kind: u8, msg: String, status: Option<String>) {
+        fn finish_log(&mut self, kind: u8, msg: String, status: Option<String>) {
         self.persist_logs(); self.refresh_view(); self.log_cursor = 0; self.log_scroll = 0;
         match kind {
             1 => self.notify_color(msg, crate::theme::Theme::WARN, false),
@@ -86,7 +85,7 @@ impl App {
         let id = self.cmd_logs.first().map(|l| l.id + 1).unwrap_or(1);
         let (clean, fix_notes) = match crate::autofix::fix_command(raw_clean) {
             Ok((c, notes)) => (c, notes),
-            Err(e) => { self.push_cmd_log(id, false, false, preview.clone(), e); self.mark_modified_in(raw_clean, 2); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); return false; }
+            Err(e) => { self.push_cmd_log(id, false, false, preview.clone(), e); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); return false; }
         };
         
         let snap = self.snap_ram();
@@ -173,7 +172,7 @@ Commande :
                     if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail_copy, None); }
                     let st = if is_read || want_return { format!("#{id:03} {preview} → copié, Ctrl+V dans le chat") } else { format!("#{id:03} {preview}") };
                     self.finish_log(if sanitized { 1 } else { 0 }, format!("#{id:03} {preview}"), Some(st)); if is_read || want_return { self.splash_info.rainbow("copié, Ctrl+V dans le chat"); }
-                } else { self.mark_modified_in(&clean, 2); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); }
+                } else { self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); }
                 ok
             }
             Err(e) => { self.push_cmd_log(id, false, false, preview, format!("Erreur fish : {e}")); self.finish_log(2, format!("#{id:03} Erreur fish → copié 1er + 2e"), None); false }
@@ -237,10 +236,7 @@ Commande :
     }
 
     pub fn copy_session_diff(&mut self) {
-        let mut diffs = self.format_unified_diffs();
-        if diffs.is_empty() {
-            if let Some(d) = crate::git::git_out(&self.root_dir, &["diff", "HEAD"]) { diffs = d; }
-        }
+        let diffs = self.format_unified_diffs();
         if diffs.trim().is_empty() {
             self.status_message = "ℹ Aucune modification en cours (diff vide)".into();
         } else {

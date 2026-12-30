@@ -12,7 +12,33 @@ pub fn extract_cmd(detail: &str) -> String {
 pub fn fix_command(cmd: &str) -> Result<(String, Vec<String>), String> {
     let mut out = cmd.to_string();
     let mut notes: Vec<String> = Vec::new();
-    let mut fixed_lines = Vec::new();
+        if out.contains("<<") && out.contains("python3") {
+        let lines: Vec<&str> = out.lines().collect();
+        if let Some(hi) = lines.iter().position(|l| l.contains("python3") && l.contains("<<")) {
+            let delim = lines[hi].rsplit("<<").next().unwrap_or("").trim().trim_matches(|c| c == '\'' || c == '"').to_string();
+            if !delim.is_empty() {
+                if let Some(ei) = lines.iter().skip(hi + 1).position(|l| l.trim() == delim) {
+                    let body = lines[hi + 1..hi + 1 + ei].join(&char::from(10).to_string());
+                    let esc = body.replace(char::from(92), "\\\\").replace('\'', "\\'");
+                    let mut parts = vec![format!("python3 -c '{esc}'")];
+                    parts.extend(lines[hi + 1 + ei + 1..].iter().map(|s| s.to_string()));
+                    out = parts.join(&char::from(10).to_string());
+                    notes.push("Conversion heredoc Python -> python3 -c (fish)".into());
+                }
+            }
+        }
+    }
+    {
+        let tr = out.trim_start().to_string();
+        if let Some(sp) = tr.find(char::from(32)) {
+            let (head, rest) = (&tr[..sp], tr[sp + 1..].trim_start());
+            let is_env = head.contains(char::from(61)) && !head.contains('/') && head.split(char::from(61)).next().map(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).unwrap_or(false);
+            if is_env && !rest.is_empty() && !out.trim_start().starts_with("env ") {
+                out = format!("env {head} {rest}");
+                notes.push("Conversion syntaxe fish : VAR=val commande -> env".into());
+            }
+        }
+    }    let mut fixed_lines = Vec::new();
     let mut converted_export = false;
     for line in out.lines() {
         let tr = line.trim_start();
@@ -207,6 +233,18 @@ help: consider annotating `Foo` with `#[derive(Debug)]`"#;
 
     #[test]
     fn test_extra_autofixes() {
+        let (s, sn) = super::fix_command("python3 -c 'x = 1<<2; print(x)'").unwrap();
+        assert!(s.contains("1<<2") && sn.is_empty());
+        let (l, ln) = super::fix_command("foo=bar cargo check").unwrap();
+        assert!(!l.starts_with("env ") && ln.is_empty());
+        let (g, gn) = super::fix_command("cargo check").unwrap();
+        assert_eq!(g, "cargo check"); assert!(gn.is_empty());
+        let (h, hn) = super::fix_command("python3 <<'PY'
+print('x')
+PY").unwrap();
+        assert!(h.starts_with("python3 -c '") && h.contains("print(\\'x\\')") && !hn.is_empty());
+        let (e, en) = super::fix_command("FOO=bar cargo check").unwrap();
+        assert!(e.starts_with("env FOO=bar cargo") && !en.is_empty());
         let (c, n) = super::fix_command(r#"python3 -c 'os.makedirs("a/b")'"#).unwrap();
         assert!(c.contains("import os, sys;") && !n.is_empty());
         let sample = r#"error[E0596]: cannot borrow `x` as mutable

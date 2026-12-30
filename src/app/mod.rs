@@ -1,13 +1,15 @@
 mod archive;
 mod cargo_runner;
 mod executor;
+mod menu;
+mod projects;
+mod tree;
 mod tasks;
 
 use crate::clipboard;
 use crate::splash_info::SplashInfo;
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -200,37 +202,6 @@ impl App {
 
     pub fn sound_modes() -> &'static [&'static str] { &["Aucun son", "Son d'action OK", "Son d'action Erreur", "Son d'action OK + Erreur"] }
     pub fn cargo_commands() -> &'static [&'static str] { &["cargo check", "cargo clippy", "cargo build", "cargo test"] }
-    pub fn package_field(&self, key: &str) -> Option<String> { let toml = fs::read_to_string(self.root_dir.join("Cargo.toml")).ok()?; let mut in_pkg = false; for line in toml.lines() { let tr = line.trim(); if tr.starts_with(char::from(91)) { in_pkg = tr == "[package]"; continue; }
-            if in_pkg { if let Some(v) = tr.strip_prefix(key).and_then(|r| r.trim().strip_prefix(char::from(61))) { let c = v.trim().trim_matches(char::from(34)).trim_matches(char::from(39)); if !c.is_empty() { return Some(c.into()); } } } } None }
-    pub fn root_name(&self) -> Option<String> { self.root_dir.file_name().map(|n| n.to_string_lossy().into_owned()) }
-    pub fn rel_path(&self, p: &Path) -> String { p.strip_prefix(&self.root_dir).unwrap_or(p).display().to_string() }
-    pub fn menu_items(idx: usize) -> &'static [&'static str] {
-        match idx {
-            0 => &["Source > Text (Ctrl+E)", "Archivage (F8)", "Dépendances (F4)", "Cargo (c)", "GitHub (Alt+G)", "Rafraîchir (r)", "Package Arch"],
-            1 => &["Presse-papiers (F2)", "Journal commandes (F3)", "TODO List (F5)"],
-            _ => &[],
-        }
-    }
-    pub fn refresh_projects_cache(&mut self) { self.projects_cache = self.scan_projects(); }
-    fn scan_projects(&self) -> Vec<(String, PathBuf)> {
-        let mut out = Vec::new();
-        let Ok(rd) = fs::read_dir(&self.projects_dir) else { return out; };
-        for e in rd.flatten() {
-            let path = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || !path.is_dir() { continue; }
-            if path.join("Cargo.toml").is_file() { out.push((name, path)); }
-            else if let Ok(rd2) = fs::read_dir(&path) {
-                for e2 in rd2.flatten() {
-                    let p2 = e2.path();
-                    let n2 = e2.file_name().to_string_lossy().into_owned();
-                    if !n2.starts_with('.') && p2.is_dir() && p2.join("Cargo.toml").is_file() { out.push((n2, p2)); }
-                }
-            }
-        }
-        out.sort_by_key(|a| a.0.to_lowercase());
-        out
-    }
     pub fn notify_ok(&mut self, msg: impl Into<String>) { let m = msg.into(); self.status_message = format!("✓ {}", m); self.splash_info.positive(m); }
     pub fn notify_color(&mut self, msg: impl Into<String>, color: ratatui::style::Color, sticky: bool) { let m = msg.into(); self.status_message = m.clone(); self.splash_info.colored(m, color, sticky); }
     pub fn copy(&mut self, dest: crate::clipboard::Dest, text: &str, msg: Option<String>) {
@@ -242,24 +213,6 @@ impl App {
     pub fn git_init_action(&mut self) { self.git_dialog = None; match crate::git::init_repo(&self.root_dir) { Ok(m) => { self.git_is_repo_cache = true; self.rebuild_tree(); self.status_message = m; } Err(e) => self.status_message = format!("✗ {}", e) } }
     pub fn git_hold_start(&mut self, tab: crate::git::GitTab) { self.git_hold.get_or_insert_with(|| (tab, std::time::Instant::now())); }
     pub fn git_select_tab(&mut self, tab: crate::git::GitTab) { if tab.enabled(self.git_is_repo_cache) { self.git_dialog = Some((tab, false, String::new(), 0)); } }
-    pub fn switch_project(&mut self, dir: PathBuf) {
-        self.root_dir = dir;
-        self.selected_index = 0; self.preview_scroll = 0; self.checked_files.clear(); self.modified_files.clear();
-        let proj = self.project_bin_name();
-        self.cmd_logs = Self::load_persisted_logs(&proj);
-        self.unseen_logs.clear();
-        self.log_cursor = 0;
-        self.log_expanded = None;
-        self.todo_items = clipboard::load_lines("todo", &proj);
-        self.todo_cursor = 0;
-        self.saved_commits = clipboard::load_lines("commits", &proj);
-        self.commit_cursor = 0;
-        self.commit_scroll = 0;
-        self.commit_expanded = None;
-        self.refresh_view();
-        self.refresh_last_archive();
-        clipboard::save_last_project(&self.root_dir); self.save_cfg(); self.status_message = format!("✓ Projet actif : {}", self.project_bin_name());
-    }
     pub fn refresh_view(&mut self) { self.rebuild_tree(); self.load_selected_preview(); }
     pub fn run_git_preset(&mut self, tab: crate::git::GitTab) {
         self.git_dialog = None;
@@ -336,61 +289,8 @@ impl App {
         self.git_dialog = Some((r0, false, String::new(), 0));
         self.menu_open = None;
     }
-    pub fn open_menu(&mut self, idx: usize) { self.close_all_modals(); if idx == 2 { self.refresh_projects_cache(); } else if idx == 3 { self.open_git_dialog(); return;
-        } else if idx == 4 { self.config_modal = Some((0, 0)); self.menu_open = None; return; } self.menu_open = Some(idx); self.menu_item = 0; self.menu_search.clear(); }
     pub fn save_cfg(&self) { clipboard::save_config(self.sound_mode, &self.archive_fmt, self.archive_lvl, clipboard::ConfigPaths { archive: &self.archive_dir, projects: &self.projects_dir, export: &self.export_dir }, self.cargo_verbose, &self.github_user, &self.root_dir); }
     pub fn set_sound_mode(&mut self, mode: u8) { self.sound_mode = mode % 4; self.save_cfg(); self.status_message = format!("Cloche : {}", Self::sound_modes()[self.sound_mode as usize]); }
-    pub fn menu_norm(s: &str) -> String {
-        s.chars().map(|ch| char::from_u32(match ch.to_lowercase().next().unwrap_or(ch) as u32 {
-            224|226|228 => 97, 231 => 99, 232..=235 => 101, 238|239 => 105, 244|246 => 111, 249|251|252 => 117, x => x
-        }).unwrap_or(ch)).collect()
-    } pub fn menu_typeahead(&mut self, c: char) {
-        let Some(m) = self.menu_open else {
-            return;
-        };
-        if m == 2 {
-            return;
-        } let find = |s: &str| Self::menu_items(m).iter().position(|it| Self::menu_norm(it).starts_with(s));
-        let mut s = self.menu_search.clone();
-        s.push_str(&Self::menu_norm(&c.to_string()));
-        if let Some(i) = find(&s) {
-            self.menu_search = s;
-            self.menu_item = i;
-        } else {
-            let one = Self::menu_norm(&c.to_string());
-            if let Some(i) = find(&one) {
-                self.menu_search = one;
-                self.menu_item = i;
-            }
-        } self.status_message = format!("Menu : {}", self.menu_search);
-        if Self::menu_items(m).iter().filter(|it| Self::menu_norm(it).starts_with(&self.menu_search)).count() == 1 {
-            self.execute_menu_item();
-        }
-    } pub fn menu_backspace(&mut self) {
-        self.menu_search.pop();
-        if let Some(m) = self.menu_open {
-            if let Some(i) = Self::menu_items(m).iter().position(|it| Self::menu_norm(it).starts_with(&self.menu_search)) {
-                self.menu_item = i;
-            }
-        } self.status_message = format!("Menu : {}", self.menu_search);
-    } pub fn execute_menu_item(&mut self) {
-        let Some(m) = self.menu_open else { return; };
-        if m == 2 {
-            let ps = self.projects_cache.clone();
-            let base = ps.len().max(1);
-            self.menu_open = None;
-            if self.menu_item == base + 1 { self.open_destroy_project_modal(); }
-            else if let Some((_, dir)) = ps.get(self.menu_item).cloned() { self.switch_project(dir); }
-            return;
-        }
-        self.menu_open = None;
-        match (m, self.menu_item) {
-            (0, 0) => self.open_export_modal(), (0, 1) => self.open_archive_modal(), (0, 2) => self.open_crates_modal(), (0, 3) => self.open_cargo_modal(),
-            (0, 4) => self.open_git_dialog(),
-            (0, 5) => { self.refresh_view(); self.status_message = "Arborescence rafraîchie".into(); } (0, 6) => self.open_makepkg_modal(),
-            (1, 0) => self.toggle_clip_viewer(), (1, 1) => { self.modal = Some(crate::app::Modal::Log); self.log_cursor = 0; } (1, 2) => { self.modal = Some(crate::app::Modal::Todo); } _ => {}
-        }
-    }
     pub fn open_crates_modal(&mut self) { self.close_all_modals(); self.crates_modal = Some((Vec::new(), 0, 0)); self.crates_rx = Some(crate::crates_upd::spawn_fetch(self.root_dir.clone())); }
     pub fn apply_crate_plan(&mut self) {
         let Some((rows, _, _)) = self.crates_modal.clone() else { return; };
@@ -416,116 +316,6 @@ impl App {
             let _ = std::fs::write(self.root_dir.join("Cargo.lock"), lb);
             self.refresh_view();
             self.status_message = "↩ Rollback crates : Cargo.toml + Cargo.lock restaurés".into();
-        }
-    }
-    pub fn clamp_scrolls(&mut self, tw: u16, th: u16) {
-        fn wrapped(text: &str, w: usize) -> usize { text.lines().map(|l| (l.chars().count() / w.max(10)) + 1).sum() }
-        let (tw, th) = (tw as usize, th as usize);
-        let pv: usize = self.preview_lines.iter().map(|l| (l.chars().count() / (tw / 2).max(10)) + 1).sum();
-        self.preview_scroll = self.preview_scroll.min(pv.saturating_sub(th.saturating_sub(4)));
-        if let Some((_, _, ref out)) = self.cargo_output {
-            let max = wrapped(out, tw * 78 / 100).saturating_sub(th * 74 / 100);
-            self.cargo_scroll = self.cargo_scroll.min(max);
-        }
-        let clip_max = wrapped(&self.clip_contents.0, tw * 76 / 100).max(wrapped(&self.clip_contents.1, tw * 76 / 100)).saturating_sub(th * 72 / 100);
-        self.clip_scroll = self.clip_scroll.min(clip_max);
-        if let Some((_, ref body, ref mut sc)) = self.crates_info {
-            *sc = (*sc).min(wrapped(body, tw * 80 / 100).saturating_sub(th * 56 / 100));
-        }
-        if let Some((_, ref rows, _, _)) = self.git_status_data { self.git_status_scroll = self.git_status_scroll.min(rows.len().saturating_sub(th * 60 / 100)); }
-        self.git_log_scroll = self.git_log_scroll.min(self.git_log_cache.len().saturating_sub(th * 60 / 100));
-        self.commit_scroll = self.commit_scroll.min(self.saved_commits.len().saturating_sub(th * 60 / 100));
-    }
-    pub fn rebuild_tree(&mut self) {
-        let prev = self.nodes.get(self.selected_index).map(|n| n.path.clone());
-        self.nodes.clear();
-        if !self.root_dir.join("Cargo.toml").is_file() { self.selected_index = 0; return; }
-        self.collect_nodes(&self.root_dir.clone(), ""); self.checked_files.retain(|p| p.exists());
-        if let Some(p) = prev { if let Some(pos) = self.nodes.iter().position(|n| n.path == p) { self.selected_index = pos; return; } }
-        if self.selected_index >= self.nodes.len() { self.selected_index = self.nodes.len().saturating_sub(1); }
-    }
-    fn collect_nodes(&mut self, dir: &Path, anc: &str) {
-        let Ok(rd) = fs::read_dir(dir) else { return; };
-        let mut entries: Vec<_> = rd.flatten().filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if matches!(name.as_str(), ".git" | "target" | ".DS_Store" | "code_complet.txt") { return None; }
-            let path = e.path();
-            let is_dir = fs::symlink_metadata(&path).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false);
-            Some((path, name, is_dir))
-        }).collect();
-        let split_ext = |name: &str, is_dir: bool| -> (String, String) {
-            if is_dir { return (name.to_string(), String::new()); }
-            if let Some((s, e)) = name.rsplit_once('.') {
-                if !s.is_empty() && !e.is_empty() { return (s.to_string(), e.to_string()); }
-            }
-            (name.to_string(), String::new())
-        };
-        entries.sort_by(|a, b| {
-            let (sa, ea) = split_ext(&a.1, a.2);
-            let (sb, eb) = split_ext(&b.1, b.2);
-            b.2.cmp(&a.2).then_with(|| ea.to_lowercase().cmp(&eb.to_lowercase())).then_with(|| sa.to_lowercase().cmp(&sb.to_lowercase()))
-        });
-        let count = entries.len();
-        for (idx, (path, name, is_dir)) in entries.into_iter().enumerate() {
-            let is_last = idx + 1 == count;
-            let (stem, ext) = split_ext(&name, is_dir);
-            let conn = if anc.is_empty() { "" } else if is_last { "└── " } else { "├── " };
-            self.nodes.push(TreeNode { path: path.clone(), name, stem, ext, prefix: format!("{anc}{conn}"), is_dir });
-            if is_dir {
-                let next_anc = if anc.is_empty() { " ".to_string() } else { format!("{anc}{}", if is_last { "    " } else { "│   " }) };
-                self.collect_nodes(&path, &next_anc);
-            }
-        }
-    }
-    pub fn move_up(&mut self) { match self.active_pane { ActivePane::Tree if self.selected_index > 0 => { self.selected_index -= 1; self.load_selected_preview(); } ActivePane::Preview => { self.preview_scroll = self.preview_scroll.saturating_sub(1); } _ => {} } }
-    pub fn move_down(&mut self) { match self.active_pane { ActivePane::Tree if self.selected_index + 1 < self.nodes.len() => { self.selected_index += 1; self.load_selected_preview();
-        } ActivePane::Preview if self.preview_scroll + 1 < self.preview_lines.len() => { self.preview_scroll += 1; } _ => {} } }
-    pub fn page_up(&mut self) { self.preview_scroll = self.preview_scroll.saturating_sub(15); }
-    pub fn page_down(&mut self) { if !self.preview_lines.is_empty() { self.preview_scroll = (self.preview_scroll + 15).min(self.preview_lines.len() - 1); } }
-    pub fn nav_list(cursor: &mut usize, len: usize, delta: isize) { if len > 0 { *cursor = (*cursor as isize + delta).clamp(0, len as isize - 1) as usize; } }
-    pub fn nav_scroll(scroll: &mut usize, delta: isize) { *scroll = (*scroll as isize + delta).max(0) as usize; }
-    pub fn nav_expandable(cursor: &mut usize, expanded: Option<usize>, scroll: &mut usize, len: usize, delta: isize) {
-        if expanded.is_some() { Self::nav_scroll(scroll, delta); } else { Self::nav_list(cursor, len, delta); }
-    }
-    pub fn ext_col_width(&self) -> usize { self.nodes.iter().map(|n| n.ext.chars().count()).max().unwrap_or(2).max(2) }
-    pub fn tree_pane_width(&self, total_w: u16) -> u16 {
-        let ext_w = self.ext_col_width();
-        let content_w = self.nodes.iter().map(|n| ext_w + 1 + n.prefix.chars().count() + n.stem.chars().count() + usize::from(n.is_dir)).max().unwrap_or(18) + 3;
-        let max_w = (total_w * 32 / 100).max(20);
-        (content_w as u16).clamp(18, max_w)
-    }
-
-    pub fn toggle_pane(&mut self) { self.active_pane = if self.active_pane == ActivePane::Tree { ActivePane::Preview } else { ActivePane::Tree }; }
-    pub fn editor_fish_cmd(path: &Path) -> (String, String, bool) {
-        let ed = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "xdg-open".into());
-        let bin = ed.split_whitespace().next().unwrap_or("xdg-open").to_string();
-        let is_tui = matches!(bin.as_str(), "hx" | "helix" | "nvim" | "vim" | "vi" | "nano" | "micro" | "kak");
-        (bin, format!("{ed} '{}'", path.display().to_string().replace('\'', "'\\''")), is_tui)
-    }
-    pub fn open_selected_in_editor(&mut self) -> bool {
-        let Some(node) = self.nodes.get(self.selected_index).cloned() else { return false; };
-        if node.is_dir { self.status_message = "⚠ Sélectionnez un fichier (pas un dossier)".into(); return false; }
-        let (bin, cmd, is_tui) = Self::editor_fish_cmd(&node.path);
-        if is_tui { return true; }
-        match Self::spawn_fish_bg(&cmd, &self.root_dir) {
-            Ok(_) => self.status_message = format!("✏ Ouvert dans {bin} : {}", node.name),
-            Err(e) => self.status_message = format!("✗ Erreur éditeur ({bin}) : {e}"),
-        }
-        false
-    }
-    pub fn load_selected_preview(&mut self) {
-        self.preview_scroll = 0;
-        let Some(node) = self.nodes.get(self.selected_index).cloned() else { self.preview_title = "Aucun élément".into(); self.preview_lines.clear(); return; };
-        let rel = self.rel_path(&node.path);
-        if node.is_dir { self.preview_title = format!("Dossier : {rel}/"); self.preview_lines = Vec::new(); return; }
-        self.preview_title = rel;
-        match fs::read(&node.path) {
-            Ok(bytes) if bytes.iter().take(1024).any(|&b| b == 0) => { self.preview_lines = vec![format!("[Fichier binaire — {} octet(s)]", bytes.len())]; }
-            Ok(bytes) => {
-                self.preview_lines = String::from_utf8_lossy(&bytes).lines().map(crate::ui::clean_display_line).collect();
-                if self.preview_lines.is_empty() { self.preview_lines.push("[Fichier vide]".into()); }
-            }
-            Err(e) => { self.preview_lines = vec![format!("Erreur : {e}")]; }
         }
     }
 }

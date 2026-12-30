@@ -127,25 +127,80 @@ pub fn plain_diff_lines(old: &[String], new: &[String]) -> Vec<String> {
     compute_diff_ops(old, new).into_iter().map(|(st, _, s)| match st { 2 => format!("- {s}"), 1 => format!("+ {s}"), _ => s.to_string() }).collect()
 }
 
+fn diff_tokens(s: &str) -> Vec<(usize, usize)> {
+    let (mut v, mut start, mut word) = (Vec::new(), None, false);
+    for (i, c) in s.char_indices() {
+        let w = c.is_alphanumeric() || c == '_';
+        match start { None => { start = Some(i); word = w; } Some(st) if w != word => { v.push((st, i)); start = Some(i); word = w; } _ => {} }
+    }
+    if let Some(st) = start { v.push((st, s.len())); }
+    v
+}
+fn changed_ranges(a: &str, b: &str) -> Vec<(usize, usize)> {
+    let (ta, tb) = (diff_tokens(a), diff_tokens(b));
+    let (n, m) = (ta.len(), tb.len());
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() { for j in (0..m).rev() { dp[i][j] = if a[ta[i].0..ta[i].1] == b[tb[j].0..tb[j].1] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) }; } }
+    let (mut matched, mut i, mut j) = (vec![false; n], 0, 0);
+    while i < n && j < m {
+        if a[ta[i].0..ta[i].1] == b[tb[j].0..tb[j].1] { matched[i] = true; i += 1; j += 1; }
+        else if dp[i + 1][j] >= dp[i][j + 1] { i += 1; } else { j += 1; }
+    }
+    ta.iter().zip(&matched).filter(|(_, m)| !**m).map(|(r, _)| *r).collect()
+}
+fn apply_hl<'a>(spans: Vec<Span<'a>>, base: usize, ranges: &[(usize, usize)], hl: Color) -> Vec<Span<'a>> {
+    let (mut out, mut pos) = (Vec::new(), base);
+    for sp in spans {
+        let (text, st, mut cur) = (sp.content.into_owned(), sp.style, 0);
+        for &(rs, re) in ranges {
+            let (s, e) = (rs.max(pos), re.min(pos + text.len()));
+            if s < e {
+                if s > pos + cur { out.push(Span::styled(text[cur..s - pos].to_string(), st)); }
+                out.push(Span::styled(text[s - pos..e - pos].to_string(), st.bg(hl))); cur = e - pos;
+            }
+        }
+        if cur < text.len() { out.push(Span::styled(text[cur..].to_string(), st)); }
+        pos += text.len();
+    }
+    out
+}
 fn build_visual_diff<'a>(old: &'a [String], new: &'a [String], inner_w: usize, kind: SyntaxKind) -> Vec<Line<'a>> {
-    let (n, m) = (old.len(), new.len());
     let rows = compute_diff_ops(old, new);
-    let nw = n.max(m).max(1).to_string().len();
+    let nw = old.len().max(new.len()).max(1).to_string().len();
     let code_w = inner_w.saturating_sub(nw + 5).max(8);
-    let (del_bg, add_bg) = (Color::Rgb(60, 18, 18), Color::Rgb(16, 52, 24));
+    let mut partner: Vec<Option<&str>> = vec![None; rows.len()];
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].0 == 2 {
+            let d0 = i; while i < rows.len() && rows[i].0 == 2 { i += 1; }
+            let a0 = i; while i < rows.len() && rows[i].0 == 1 { i += 1; }
+            for k in 0..(i - a0).min(a0 - d0) { partner[d0 + k] = Some(rows[a0 + k].2); partner[a0 + k] = Some(rows[d0 + k].2); }
+        } else { i += 1; }
+    }
     let mut out = Vec::with_capacity(rows.len());
-    for (st, lno, txt) in rows {
-        let bg = match st { 2 => Some(del_bg), 1 => Some(add_bg), _ => None };
-        let mut g_st = match st { 2 => Theme::err(), 1 => Theme::ok(), _ => Theme::line_number() };
-        if let Some(c) = bg { g_st = g_st.bg(c); }
-        let mk = match st { 2 => "-", 1 => "+", _ => " " };
+    for (idx, (st, lno, txt)) in rows.iter().enumerate() {
+        let (st, lno, txt) = (*st, *lno, *txt);
+        let bg = match st { 2 => Some(Theme::DIFF_DEL_BG), 1 => Some(Theme::DIFF_ADD_BG), _ => None };
+        let hl = if st == 2 { Theme::DIFF_DEL_HL } else { Theme::DIFF_ADD_HL };
+        let ranges = partner[idx].map(|p| changed_ranges(txt, p)).unwrap_or_default();
         let ci: Vec<(usize, char)> = txt.char_indices().collect();
-        let take = ci.get(code_w).map(|(b, _)| *b).unwrap_or(txt.len());
-        let slice = &txt[..take];
-        let mut spans = vec![Span::styled(format!("{lno:>nw$} {mk} │ "), g_st)];
-        if st == 2 { spans.push(Span::styled(slice, Style::default().fg(Color::Rgb(255, 150, 150)).bg(del_bg))); }
-        else { let mut segs = style_segment(slice, kind); if let Some(c) = bg { for sp in &mut segs { sp.style = sp.style.bg(c); } } spans.extend(segs); }
-        out.push(Line::from(spans));
+        let mut pos = 0;
+        loop {
+            let take = code_w.min(ci.len() - pos);
+            let b0 = ci.get(pos).map(|(b, _)| *b).unwrap_or(txt.len());
+            let b1 = ci.get(pos + take).map(|(b, _)| *b).unwrap_or(txt.len());
+            let slice = &txt[b0..b1];
+            let mut g_st = match st { 2 => Theme::err(), 1 => Theme::ok(), _ => Theme::line_number() };
+            if let Some(c) = bg { g_st = g_st.bg(c); }
+            let gutter = if pos == 0 { format!("{lno:>nw$} {} │ ", match st { 2 => "-", 1 => "+", _ => " " }) } else { format!("{:>nw$} > │ ", "") };
+            let mut spans = vec![Span::styled(gutter, if pos == 0 { g_st } else { Theme::border_active() })];
+            let mut segs = if st == 2 { vec![Span::styled(slice.to_string(), Theme::diff_del())] } else { style_segment(slice, kind) };
+            if let Some(c) = bg { for sp in &mut segs { sp.style = sp.style.bg(c); } }
+            spans.extend(apply_hl(segs, b0, &ranges, hl));
+            out.push(Line::from(spans));
+            pos += take;
+            if pos >= ci.len() { break; }
+        }
     }
     out
 }
@@ -161,15 +216,16 @@ pub fn render(frame: &mut Frame, app: &App) {
         let is_hov = app.tree_hover == Some(idx) && app.selected_index != idx;
         let is_main = !n.is_dir && n.name.starts_with("main.");
         let mod_st = if n.is_dir { None } else { app.modified_files.get(&n.path).copied() };
-        let mut st = if n.is_dir { Theme::tree_dir() } else { Theme::tree_file() };
+        let mut st = if n.is_dir { Theme::tree_dir() } else if n.ext == "md" { Theme::tree_md() } else { Theme::line_number() };
         if is_main || mod_st.is_some() { st = st.add_modifier(Modifier::BOLD); }
         if mod_st == Some(1) { st = st.add_modifier(Modifier::CROSSED_OUT); }
         let ext_st = match n.ext.as_str() {
-            "rs" => Style::default().fg(Color::Yellow),
-            "toml" | "lock" => Style::default().fg(Color::Cyan),
-            "md" => Style::default().fg(Color::LightBlue),
+            "rs" => Theme::ext_rs(),
+            "toml" | "lock" => Theme::ext_toml(),
+            "md" => Theme::ext_md(),
             _ => Theme::line_number(),
         };
+        if is_main { st = ext_st.add_modifier(Modifier::BOLD); }
         let p_st = match mod_st {
             Some(0) => Theme::ok(),
             Some(1) => Theme::warn(),
@@ -179,7 +235,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         };
         let ext_col = format!("{:<w$} ", n.ext, w = ext_w);
         let lbl = if n.is_dir { format!("{}/", n.stem) } else { n.stem.clone() };
-        let mut li = ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)])); if is_hov { li = li.style(Style::default().bg(Color::Rgb(35, 45, 60))); } li
+        let mut li = ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)])); if is_hov { li = li.style(Theme::tree_hover()); } li
     }).collect();
     let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.selected_index)); }
     frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" [{}] ", if app.startup_picker.is_some() { std::borrow::Cow::Borrowed("") } else { std::borrow::Cow::Owned(app.root_name().unwrap_or_default()) }))

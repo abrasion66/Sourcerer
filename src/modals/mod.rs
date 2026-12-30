@@ -1,6 +1,12 @@
 mod dev_tools;
+mod archive_popup;
+mod config_popup;
+mod git_dialog;
 mod project_ops;
 pub use dev_tools::*;
+pub use archive_popup::*;
+pub use config_popup::*;
+pub use git_dialog::*;
 pub use project_ops::*;
 
 use crate::theme::Theme;
@@ -73,7 +79,7 @@ pub fn render_help_popup(frame: &mut Frame) {
         row("c / C", "Menu Cargo (Check, Clippy, Build, Test)"),
         Line::from(""),
         sec("Export, Diff & Système"),
-        row("Ctrl+E / Ctrl+D / F8", "Exporter source.txt, Copier diff session, Archive"),
+        row("Ctrl+E / Ctrl+D / F8", "Exporter, Diff session, Archive (Ctrl+F8 : purge, garde 3)"),
         row("r", "Rafraîchir l'arborescence du projet"),
         row("Esc / q / Ctrl+X", "Fermer fenêtre / Quitter / Quitter en force"),
     ];
