@@ -18,7 +18,7 @@ pub fn dropdown_bounds(app: &crate::app::App, m_idx: usize) -> (u16, usize, u16)
     if m_idx == 2 {
         let ps = &app.projects_cache;
         let w = ps.iter().map(|(n, _)| n.chars().count() as u16 + 6).max().unwrap_or(24).max(24);
-        (x, ps.len().max(1), w)
+        (x, ps.len().max(1) + 2, w)
     } else {
         let it = crate::app::App::menu_items(m_idx);
         let w = it.iter().map(|s| s.chars().count() as u16).max().unwrap_or(16).max(16) + 4;

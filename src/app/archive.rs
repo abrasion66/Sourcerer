@@ -165,10 +165,9 @@ impl App {
     fn collect_checked_sources(&self) -> (String, usize) {
         let (mut out, mut count) = (String::new(), 0);
         if self.include_directives {
-            for fnm in ["AGENTS.md", "Rulez.IA"] {
+            for fnm in ["DIRECTIVES.md", "AGENTS.md", "Rulez.IA"] {
                 if let Ok(c) = fs::read_to_string(self.projects_dir.join(fnm)) {
                     out.push_str(&format!("===== {fnm} =====\n{c}\n\n"));
-                    break;
                 }
             }
         }
@@ -186,46 +185,16 @@ impl App {
     pub fn export_checked_sources(&mut self, to_ram: bool) {
         let (out, count) = self.collect_checked_sources();
         self.export_modal_open = false;
-        let target = if to_ram { PathBuf::from("/dev/shm/source.txt") } else { let _ = fs::create_dir_all(&self.export_dir); self.export_dir.join("source.txt") };
+        let target = if to_ram { crate::clipboard::ram_dir().join(format!("{}_rust.txt", self.root_dir.file_name().map(|n| n.to_string_lossy().replace(" ", "_")).unwrap_or_else(|| "projet".into()))) } else { let _ = fs::create_dir_all(&self.export_dir); self.export_dir.join("source.txt") };
         match fs::write(&target, &out) {
-            Ok(_) if to_ram => { crate::clipboard::write_file_uri(&target); self.status_message = format!("✓ {count} fichier(s) en RAM (/dev/shm/source.txt) prêt à coller (Ctrl+V)"); }
+            Ok(_) if to_ram => { crate::clipboard::write_file_uri(&target); self.status_message = format!("✓ En RAM ({}) prêt à coller (Ctrl+V)", target.display()); }
             Ok(_) => { self.status_message = format!("✓ Exporté dans {} ({count} fichiers)", target.display()); self.rebuild_tree(); }
             Err(e) => { self.status_message = format!("✗ Erreur {} : {e}", if to_ram { "RAM" } else { "export" }); }
         }
     }
     pub fn run_source_to_ram(&mut self) { self.export_checked_sources(true); }
+    pub fn export_all_to_ram(&mut self) { self.open_export_modal(); self.checked_files = self.nodes.iter().filter(|n| !n.is_dir).map(|n| n.path.clone()).collect(); self.run_source_to_ram(); if self.status_message.starts_with('\u{2713}') { self.splash_info.positive("En mémoire"); } }
     pub fn run_source_to_text(&mut self) { self.export_checked_sources(false); }
-    pub fn run_makepkg_install(&mut self) {
-        let bin = self.project_bin_name();
-        let toml = fs::read_to_string(self.root_dir.join("Cargo.toml")).unwrap_or_default();
-        let mut ver = String::from("0.1.0");
-        let mut desc = format!("Application Rust {bin}");
-        let mut in_pkg = false;
-        for l in toml.lines() {
-            let tr = l.trim();
-            if tr.starts_with('[') { in_pkg = tr == "[package]"; continue; }
-            if in_pkg {
-                if let Some(v) = tr.strip_prefix("version").and_then(|r| r.trim().strip_prefix('=')) { let c = v.trim().trim_matches('"'); if !c.is_empty() { ver = c.replace('-', "_"); } }
-                if let Some(d) = tr.strip_prefix("description").and_then(|r| r.trim().strip_prefix('=')) { let c = d.trim().trim_matches('"'); if !c.is_empty() { desc = c.to_string(); } }
-            }
-        }
-        let rdir = self.root_dir.display().to_string().replace('"', "\\\"");
-        let safe_desc = desc.replace('"', "\\\"");
-        let content = format!("pkgname={bin}\npkgver={ver}\npkgrel=1\npkgdesc=\"{safe_desc}\"\narch=('x86_64' 'aarch64')\nlicense=('MIT')\nmakedepends=('cargo')\n\nbuild() {{\n  cd \"{rdir}\"\n  cargo build --release --locked\n}}\n\npackage() {{\n  cd \"{rdir}\"\n  install -Dm755 \"target/release/{bin}\" \"$pkgdir/usr/bin/{bin}\"\n}}\n");
-        let shm_pkg = format!("/dev/shm/PKGBUILD_{bin}");
-        if let Err(e) = fs::write(&shm_pkg, content) { self.status_message = format!("✗ Erreur RAM PKGBUILD : {e}"); return; }
-        let script = format!("mkdir -p /dev/shm/makepkg_{bin}; cd /dev/shm/makepkg_{bin}; makepkg -f -p {shm_pkg} -si --noconfirm; set st $status; rm -rf /dev/shm/makepkg_{bin} {shm_pkg}; echo; read -P 'Termine (code $st) - Entree pour fermer... ' _");
-        let terms: &[(&str, &[&str])] = &[("foot", &[]), ("kitty", &[]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("ghostty", &["-e"]), ("ptyxis", &["--"]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("xterm", &["-e"])];
-        for (t, pre) in terms {
-            let mut args: Vec<&str> = pre.to_vec(); args.extend(["fish", "-c", &script]);
-            if Command::new(t).args(&args).current_dir(&self.root_dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
-                self.status_message = format!("📦 makepkg (RAM) lance dans {t} ({bin})");
-                return;
-            }
-        }
-        let _ = fs::remove_file(&shm_pkg);
-        self.status_message = "⚠ Aucun terminal detecte pour makepkg -si".into();
-    }
     pub fn open_destroy_project_modal(&mut self) {
         self.close_all_modals();
         if self.project_bin_name() == "sourcerer" || !self.root_dir.join("Cargo.toml").is_file() {

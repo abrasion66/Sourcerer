@@ -23,7 +23,7 @@ impl App {
     pub fn add_todo(&mut self, msg: String) {
         let proj = self.project_bin_name();
         push_unique_item(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj, &msg);
-        self.status_message = format!("✓ Todo ajouté (F5) : {msg}");
+        self.status_message = format!("✓ Todo ajouté (F5) : {msg}"); self.splash_info.colored(format!("Todo ajouté : {msg}"), ratatui::style::Color::Rgb(80, 170, 255), false);
     }
     pub fn promote_todo_to_commit(&mut self) {
         if !self.saved_commits.is_empty() {
@@ -64,7 +64,7 @@ impl App {
 ", i + 1, m));
         }
         let _ = std::fs::write(self.commit_txt_path(), &out);
-        let shm = std::path::PathBuf::from("/dev/shm/commit.txt");
+        let shm = clipboard::ram_dir().join("commit.txt");
         match std::fs::write(&shm, &out) {
             Ok(_) => {
                 clipboard::write_file_uri(&shm);
@@ -87,7 +87,7 @@ impl App {
     pub fn remove_saved_commit(&mut self) { let proj = self.project_bin_name(); remove_at_cursor(&mut self.saved_commits, &mut self.commit_cursor, "commits", &proj); }
     pub fn run_commit_msg(&mut self, msg: &str) {
         let m = msg.trim().to_string(); if m.is_empty() { return; }
-        self.saved_commits.clear(); clipboard::save_lines("commits", &self.project_bin_name(), &self.saved_commits); let _ = std::fs::remove_file(self.commit_txt_path());
         let mut add_args = vec!["add".into(), "-A".into(), "--".into()]; let chosen: Vec<String> = self.git_staged_set.iter().cloned().collect(); if chosen.is_empty() { self.status_message = "⚠ Aucun fichier coché dans Ajouter (add)".into(); return; } add_args.extend(chosen); self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), "git commit".into(), vec![add_args, vec!["commit".into(), "-m".into(), m]]));
+        self.saved_commits.clear(); clipboard::save_lines("commits", &self.project_bin_name(), &self.saved_commits); let _ = std::fs::remove_file(self.commit_txt_path());
     }
 }

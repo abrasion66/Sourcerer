@@ -16,7 +16,11 @@ fn xdg_dir(env_key: &str, fallback_sub: &str) -> PathBuf {
 }
 
 fn state_file() -> PathBuf { xdg_dir("XDG_CACHE_HOME", ".cache").join("sourcerer_last_hash") }
+pub fn ram_dir() -> PathBuf { let d = PathBuf::from("/dev/shm"); if d.is_dir() { d } else { std::env::temp_dir() } }
 pub fn cache_dir() -> PathBuf { let d = xdg_dir("XDG_CACHE_HOME", ".cache").join("sourcerer"); let _ = fs::create_dir_all(&d); d }
+pub fn last_project_path() -> PathBuf { cache_dir().join("last_project") }
+pub fn save_last_project(p: &std::path::Path) { let _ = fs::write(last_project_path(), p.display().to_string()); }
+pub fn load_last_project() -> Option<PathBuf> { fs::read_to_string(last_project_path()).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).map(PathBuf::from) }
 pub fn config_path() -> PathBuf { let d = xdg_dir("XDG_CONFIG_HOME", ".config").join("sourcerer"); let _ = fs::create_dir_all(&d); d.join("config.toml") }
 
 pub fn load_saved_hash() -> u64 { fs::read_to_string(state_file()).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0) }
@@ -85,7 +89,7 @@ pub fn write_file_uri(path: &std::path::Path) { run_wl_copy(&["--type", "text/ur
 pub fn default_archive_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Documents") }
 pub fn default_projects_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("GITHUB") }
 pub struct ConfigPaths<'a> { pub archive: &'a std::path::Path, pub projects: &'a std::path::Path, pub export: &'a std::path::Path }
-pub fn save_config(sound: u8, fmt: &str, lvl: u8, paths: ConfigPaths<'_>, verbose: [u8; 4], gh_user: &str) {
+pub fn save_config(sound: u8, fmt: &str, lvl: u8, paths: ConfigPaths<'_>, verbose: [u8; 4], gh_user: &str, last_proj: &std::path::Path) {
     let _ = fs::write(config_path(), format!("[sound]
 mode = {sound}
 [archive]
@@ -98,9 +102,11 @@ export_dir = {}
 verbose = {}_{}_{}_{}
 [github]
 user = {gh_user}
-", paths.archive.display(), paths.projects.display(), paths.export.display(), verbose[0], verbose[1], verbose[2], verbose[3]));
+[project]
+last = {}
+", paths.archive.display(), paths.projects.display(), paths.export.display(), verbose[0], verbose[1], verbose[2], verbose[3], last_proj.display()));
 }
-pub fn load_config() -> (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String) {
+pub fn load_config() -> (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String, Option<PathBuf>) {
     let raw = fs::read_to_string(config_path()).unwrap_or_default();
     let get = |k: &str| raw.lines().find_map(|l| l.trim().strip_prefix(k).and_then(|r| r.trim().strip_prefix(char::from(61))).map(|v| v.trim().to_string()));
     let sound = get("mode").and_then(|v| v.parse().ok()).filter(|&m| m <= 3).unwrap_or(3);
@@ -110,7 +116,7 @@ pub fn load_config() -> (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], Str
     let pdir = get("projects_dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_projects_dir);
     let vb = get("verbose").map(|s| { let p: Vec<u8> = s.split(char::from(95)).filter_map(|x| x.parse().ok()).map(|x: u8| x.min(2)).collect(); [p.first().copied().unwrap_or(1), p.get(1).copied().unwrap_or(1), p.get(2).copied().unwrap_or(1), p.get(3).copied().unwrap_or(1)] }).unwrap_or([1, 1, 1, 1]);
     let edir = get("export_dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_archive_dir);
-    (sound, fmt, lvl, dir, pdir, edir, vb, get("user").unwrap_or_default())
+    (sound, fmt, lvl, dir, pdir, edir, vb, get("user").unwrap_or_default(), get("last").filter(|v| !v.is_empty()).map(PathBuf::from))
 }
 pub fn save_lines(kind: &str, proj: &str, list: &[String]) { let _ = fs::write(cache_dir().join(format!("{kind}_{proj}.log")), list.join("
 ")); }

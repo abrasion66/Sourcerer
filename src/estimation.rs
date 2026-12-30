@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(pct_done, 100);
         assert!(bar_done.contains("Terminé en 1.5s"));
         let (pct_run, bar_run) = progress_bar_cached((2, None, 0, 2.0), 0.5, 2, Some(1.0), false);
-        assert!(pct_run >= 80 && pct_run < 100);
+        assert!((80..100).contains(&pct_run));
         assert!(bar_run.contains("Final ~1.0s"));
     }
 }

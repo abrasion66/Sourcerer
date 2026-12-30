@@ -1,17 +1,17 @@
-mod app; mod autofix; mod crates_upd; mod git; mod clipboard; mod estimation; mod input; mod modals; mod reverse; mod theme; mod ui;
+mod app; mod package; mod autofix; mod crates_upd; mod git; mod clipboard; mod estimation; mod input; mod modals; mod reverse; mod theme; mod ui; mod splash_info;
 use app::{App, CargoMsg};
 use clipboard::ClipEvent;
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::execute;
 use std::os::unix::process::CommandExt;
 use std::{env, io::{self, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, thread, time::Duration};
 
-fn init_terminal() -> ratatui::DefaultTerminal { let term = ratatui::init(); let _ = execute!(io::stdout(), EnableMouseCapture); let _ = write!(io::stdout(), "\u{1b}[?1003h\u{1b}[?1006h"); let _ = io::stdout().flush(); term }
+fn init_terminal() -> ratatui::DefaultTerminal { let term = ratatui::init(); let _ = execute!(io::stdout(), EnableMouseCapture); let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_EVENT_TYPES | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)); let _ = write!(io::stdout(), "\u{1b}[?1003h\u{1b}[?1006h"); let _ = io::stdout().flush(); term }
 
 fn restore_terminal() {
     let _ = write!(io::stdout(), "\u{1b}[?1003l\u{1b}[?1006l");
     let _ = io::stdout().flush();
-    let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags); let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
 }
 
@@ -34,7 +34,23 @@ fn play_alert_sound(mode: u8, is_error: bool) {
     });
 }
 
+fn lock_path() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(env::temp_dir).join("sourcerer.lock")
+}
+
+fn acquire_single_instance() -> bool {
+    let lp = lock_path();
+    if let Ok(pid_s) = std::fs::read_to_string(&lp) {
+        let pid = pid_s.trim();
+        if !pid.is_empty() && Path::new(&format!("/proc/{pid}")).exists() { return false; }
+        let _ = std::fs::remove_file(&lp);
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&lp)
+        .and_then(|mut f| write!(f, "{}", std::process::id())).is_ok()
+}
+
 fn self_exec_sourcerer(root_dir: &Path) {
+    let _ = std::fs::remove_file(lock_path());
     let dbg = root_dir.join("target/debug/sourcerer");
     let bin = if dbg.is_file() { Some(dbg) } else { env::current_exe().ok().filter(|p| p.is_file()) };
     if let Some(bin) = bin {
@@ -44,7 +60,29 @@ fn self_exec_sourcerer(root_dir: &Path) {
     }
 }
 
+fn ensure_terminal() {
+    use std::io::IsTerminal;
+    if io::stdin().is_terminal() && io::stdout().is_terminal() { return; }
+    let Ok(exe) = env::current_exe() else { return; };
+    let args: Vec<String> = env::args().skip(1).collect();
+    let exe_s = exe.display().to_string();
+    let terms: &[(&str, &[&str])] = &[("foot", &[]), ("kitty", &[]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("ghostty", &["-e"]), ("ptyxis", &["--"]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("xterm", &["-e"])];
+    for (term, pre) in terms {
+        let mut cmd_args: Vec<&str> = pre.to_vec();
+        cmd_args.push(&exe_s);
+        cmd_args.extend(args.iter().map(String::as_str));
+        if Command::new(term).args(&cmd_args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+            std::process::exit(0);
+        }
+    }
+}
+
 fn main() -> io::Result<()> {
+    ensure_terminal();
+    if !acquire_single_instance() {
+        eprintln!("Sourcerer est déjà en cours d'exécution.");
+        return Ok(());
+    }
     let mut app = App::new(env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let clip_rx = clipboard::spawn_watcher();
     let orig_hook = std::panic::take_hook();
@@ -54,7 +92,9 @@ fn main() -> io::Result<()> {
     }));
     let mut term = init_terminal();
     let res = run(&mut term, &mut app, clip_rx);
+    app.save_cfg();
     restore_terminal();
+    let _ = std::fs::remove_file(lock_path());
     res
 }
 
@@ -85,6 +125,19 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
         if app.tick.is_multiple_of(200) { app.refresh_last_archive(); }
         if app.self_exec_now { app.self_exec_now = false; self_exec_sourcerer(&app.root_dir); }
         if app.open_tui_editor { app.open_tui_editor = false; if let Some(n) = app.nodes.get(app.selected_index) { let (_, cmd, _) = App::editor_fish_cmd(&n.path); restore_terminal(); let _ = Command::new("fish").args(["-c", &cmd]).status(); *term = init_terminal(); app.refresh_view(); } }
+        if app.preview_drag_dir != 0 {
+            let th = term.size().map(|s| s.height).unwrap_or(30);
+            let ph = th.saturating_sub(4) as usize;
+            let max_s = app.preview_lines.len().saturating_sub(ph);
+            if app.preview_drag_dir < 0 && app.preview_scroll > 0 {
+                app.preview_scroll -= 1;
+                if let Some((s, _)) = app.preview_sel { app.preview_sel = Some((s, app.preview_scroll)); }
+            } else if app.preview_drag_dir > 0 && app.preview_scroll < max_s {
+                app.preview_scroll += 1;
+                let end_idx = app.preview_scroll + ph.saturating_sub(1);
+                if let Some((s, _)) = app.preview_sel { app.preview_sel = Some((s, end_idx)); }
+            }
+        }
         if let Some(t0) = app.restore_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.restore_hold = None; app.git_hold = None; app.restore_selected_archive(); } }
         if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None; match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => {
             if let Some(msg) = app.saved_commits.first().cloned() {
@@ -130,7 +183,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             if let Ok((ok, fname, sz)) = rx.try_recv() {
                 app.archive_rx = None;
                 app.archive_modal = None;
-                if ok { app.status_message = format!("✓ Archive : {fname} ({})", App::fmt_size(sz)); app.refresh_last_archive(); }
+                if ok { app.splash_info.positive("Archive créée"); app.status_message = format!("✓ Archive : {fname} ({})", App::fmt_size(sz)); app.refresh_last_archive(); }
                 else { app.status_message = "✗ Échec création archive (7z/zip)".into(); }
                 play_alert_sound(app.sound_mode, !ok);
             }

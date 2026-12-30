@@ -4,16 +4,23 @@ use crate::git::GitTab;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
+    if matches!(me.kind, MouseEventKind::Down(MouseButton::Left)) && app.splash_info.close_negative() { return; }
     match me.kind {
-        MouseEventKind::Down(MouseButton::Left) => { app.preview_sel = None; handle_click(app, me.column, me.row, tw, th); }
+        MouseEventKind::Down(MouseButton::Left) => { app.preview_sel = None; app.preview_drag_dir = 0; handle_click(app, me.column, me.row, tw, th); }
         MouseEventKind::Drag(MouseButton::Left) => {
             let tree_w = app.tree_pane_width(tw);
-            if app.menu_open.is_none() && !app.has_blocking_modal() && me.column >= tree_w && me.row >= 2 && me.row + 2 < th {
-                let idx = app.preview_scroll + (me.row - 2) as usize;
+            if app.menu_open.is_none() && !app.has_blocking_modal() && (me.column >= tree_w || app.preview_sel.is_some()) {
+                let ph = th.saturating_sub(4) as usize;
+                let max_s = app.preview_lines.len().saturating_sub(ph);
+                app.preview_drag_dir = if me.row <= 2 { -1 } else if me.row + 3 >= th { 1 } else { 0 };
+                if app.preview_drag_dir < 0 { app.preview_scroll = app.preview_scroll.saturating_sub(1); }
+                else if app.preview_drag_dir > 0 && app.preview_scroll < max_s { app.preview_scroll += 1; }
+                let vis_r = me.row.clamp(2, th.saturating_sub(3)) - 2;
+                let idx = app.preview_scroll + vis_r as usize;
                 app.preview_sel = Some(match app.preview_sel { Some((s, _)) => (s, idx), None => (idx, idx) });
-            }
+            } else { app.preview_drag_dir = 0; }
         }
-        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None; app.git_hold = None;
+        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None; app.git_hold = None; app.preview_drag_dir = 0;
             if let Some((a, b)) = app.preview_sel {
                 let (lo, hi) = (a.min(b), a.max(b));
                 let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
@@ -72,22 +79,53 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     else { app.hovered_top = if row == 0 { top_item_at(col) } else { None }; }
     if app.pending_cmd.is_some() || app.confirm_quit || app.confirm_cancel_cargo || app.confirm_delete.is_some() || app.show_help { return; }
     if row == 0 {
-        if let Some(m_idx) = app.menu_open {
-            match app.hovered_top {
-                Some(i @ 0..=2) if m_idx != i => app.open_menu(i),
-                Some(3..=4) | None => { app.menu_open = None; }
-                _ => {}
-            }
-        }
+        match app.hovered_top { Some(i @ 0..=2) if app.menu_open != Some(i) => app.open_menu(i), Some(3..=4) => { app.menu_open = None; app.menu_search.clear(); } _ => {} }
     } else if let Some(m_idx) = app.menu_open {
         let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
-        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { app.menu_item = (row - 2) as usize; }
+        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; } }
+    } else if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(tw.saturating_sub(4)), 10u16.min(th.saturating_sub(2))); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
     } else if app.cargo_modal_open && app.cargo_output.is_none() {
         let mw = 56u16.min(tw.saturating_sub(4)); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(12u16.min(th.saturating_sub(2)))) / 2);
         if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; }
-    } else if let Some((_, false, _, _)) = app.git_dialog {
+    } else if let Some((ref mut cat, ref mut sel_row)) = app.config_modal {
+        let (x0, y0, mw, mh) = mrect(74, 46, tw, th);
+        if in_box(col, row, (x0, y0, mw, mh)) {
+            let ry = row.saturating_sub(y0 + 1);
+            if col < x0 + 18 && ry <= 4 { *cat = ry as usize; *sel_row = 0; }
+            else if col >= x0 + 18 && ry >= 1 && (ry as usize) <= config_cat_rows(*cat) { *sel_row = (ry - 1) as usize; }
+        }
+    } else if let Some((ref rows, _, _)) = app.crates_modal.clone() {
+        let (x0, y0, mw, mh) = mrect(80, 56, tw, th);
+        if in_box(col, row, (x0, y0, mw, mh)) && row >= y0 + 3 {
+            let idx = (row - (y0 + 3)) as usize;
+            let c_start = x0 + mw * 28 / 100; let c_w = (mw * 24 / 100).max(1);
+            let c_col = if col < c_start { 0 } else { ((col - c_start) / c_w).min(2) as usize };
+            if idx < rows.len() && (c_col == 0 || (c_col == 1 && rows[idx].minor_upd.is_some()) || (c_col == 2 && rows[idx].major_bump.is_some())) {
+                app.crates_modal = Some((rows.clone(), idx, c_col));
+            }
+        }
+    } else if app.archive_modal.is_some() {
+        let (x0, y0, mw, mh, lh) = crate::modals::archive_popup_box(app, tw, th);
+        if in_box(col, row, (x0, y0, mw, mh)) {
+            if row == y0 + 6 { app.archive_btn = if col < x0 + mw / 3 { 0 } else if col < x0 + mw * 2 / 3 && !app.archive_list.is_empty() { 1 } else { 2 }; }
+            else if !app.archive_list.is_empty() && row >= y0 + 8 && row < y0 + 8 + lh {
+                let skip = app.archive_cursor.saturating_sub((lh as usize).saturating_sub(1));
+                let idx = skip + (row - (y0 + 8)) as usize;
+                if idx < app.archive_list.len() { app.archive_cursor = idx; }
+            }
+        }
+    } else if let Some((tab, false, _, _)) = app.git_dialog {
         let (x0, y0, mw, mh) = mrect(84, 66, tw, th);
-        if in_box(col, row, (x0, y0, mw, mh)) { app.git_right_focus = col >= x0 + 23; }
+        if in_box(col, row, (x0, y0, mw, mh)) {
+            app.git_right_focus = col >= x0 + 23;
+            let ry = row.saturating_sub(y0 + 1) as usize;
+            if col < x0 + 23 { if let Some(&nt) = GitTab::ALL.get(ry) { if nt.enabled(app.git_is_repo_cache) { app.git_dialog = Some((nt, false, String::new(), 0)); } } }
+            else if tab == GitTab::Status && row >= y0 + 3 {
+                if let Some((_, ref rows, _, _)) = app.git_status_data { let idx = app.git_status_scroll + (row - (y0 + 3)) as usize; if idx < rows.len() { app.git_stage_cursor = idx; } }
+            }
+        }
+    } else if app.startup_picker.is_some() {
+        let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, tw, th); if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if idx < app.projects_cache.len() { app.startup_picker = Some(idx); } }
     } else if let Some((_, ref items, ref mut cur)) = app.dir_picker {
         if let Some(idx) = list_modal_index(col, row, tw, th, 64, 68, items.len()) { *cur = idx; }
     } else if app.export_modal_open {
@@ -97,14 +135,18 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     } else if app.log_viewer_open && app.log_expanded.is_none() {
         if let Some(idx) = list_modal_index(col, row, tw, th, 86, 76, app.cmd_logs.len()) { app.log_cursor = idx; }
     } else if !app.has_blocking_modal() && app.menu_open.is_none() && row >= 1 && row + 1 < th {
-        app.active_pane = if col < app.tree_pane_width(tw) { ActivePane::Tree } else { ActivePane::Preview };
-    }
+        if col < app.tree_pane_width(tw) {
+            app.active_pane = ActivePane::Tree;
+            app.tree_hover = if row >= 2 && ((row - 2) as usize) < app.nodes.len() { Some((row - 2) as usize) } else { None };
+        } else { app.active_pane = ActivePane::Preview; app.tree_hover = None; }
+    } else { app.tree_hover = None; }
 }
 
 fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
     if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect(58, 36, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_cargo(); } else { app.confirm_cancel_cargo = false; } return; }
     if app.confirm_quit { app.confirm_quit = false; return; }
     if app.confirm_delete.is_some() { app.confirm_delete = None; return; }
+    if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(w.saturating_sub(4)), 10u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { let idx = (row - (y0 + 2)) as usize; app.makepkg_modal = None; if idx == 3 { app.install_desktop_only(); } else { app.run_makepkg_install(idx); } } else if !in_box(col, row, (x0, y0, mw, mh)) { app.makepkg_modal = None; } return; }
     if app.destroy_project_modal.is_some() { if !in_box(col, row, mrect(62, 42, w, h)) { app.destroy_project_modal = None; } return; }
     if app.show_help { app.show_help = false; return; }
     if app.pending_cmd.is_some() {
@@ -129,10 +171,11 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
     }
     if let Some(m_idx) = app.menu_open {
         let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
-        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { app.menu_item = (row - 2) as usize; app.execute_menu_item(); }
+        if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; app.execute_menu_item(); } }
         else { app.menu_open = None; }
         return;
     }
+    if app.startup_picker.is_some() { let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, w, h); if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if let Some((_, dir)) = app.projects_cache.get(idx).cloned() { app.startup_picker = None; app.switch_project(dir); } } return; }
     if let Some((_, ref items, ref mut cur)) = app.dir_picker {
         let (x0, y0, mw, mh) = mrect(64, 68, w, h);
         if !in_box(col, row, (x0, y0, mw, mh)) { app.dir_picker = None; return; }

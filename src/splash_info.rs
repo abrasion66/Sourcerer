@@ -1,0 +1,23 @@
+use ratatui::{layout::{Alignment, Rect}, style::{Color, Modifier, Style}, widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap}, Frame};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[derive(Default)]
+pub struct SplashInfo { until: Option<Instant>, negative: bool, action: String, color: Color, dx: i16, dy: i16 }
+
+impl SplashInfo {
+    fn jitter(&mut self) { let n = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0); self.dx = (n % 31) as i16 - 15; self.dy = ((n / 31) % 25) as i16 - 12; }
+    pub fn positive(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = false; self.color = Color::Rgb(50, 225, 90); self.until = Some(Instant::now() + Duration::from_secs(1)); }
+    pub fn negative(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = true; self.color = Color::Rgb(255, 65, 65); self.until = None; }
+    pub fn colored(&mut self, action: impl Into<String>, color: Color, sticky: bool) { self.jitter(); self.action = action.into(); self.color = color; self.negative = sticky; self.until = if sticky { None } else { Some(Instant::now() + Duration::from_secs(1)) }; }
+    pub fn close_negative(&mut self) -> bool { if self.negative && !self.action.is_empty() { self.action.clear(); self.negative = false; true } else { false } }
+    pub fn render(&self, frame: &mut Frame) {
+        if self.action.is_empty() || (!self.negative && !self.until.is_some_and(|u| Instant::now() < u)) { return; }
+        let color = self.color;
+        let w = (self.action.chars().count() as u16 + 12).clamp(26, 80).min(frame.area().width);
+        let inner = (w.saturating_sub(4)).max(1) as usize; let lines = (self.action.chars().count() + inner - 1) / inner; let h = ((lines + 4) as u16).min(frame.area().height);
+        let (fw, fh) = (frame.area().width, frame.area().height); let x = (((fw - w) / 2) as i32 + fw as i32 * self.dx as i32 / 100).clamp(0, (fw - w) as i32) as u16; let y = (((fh - h) / 2) as i32 + fh as i32 * self.dy as i32 / 100).clamp(0, (fh - h) as i32) as u16; let area = Rect::new(x, y, w, h);
+        frame.render_widget(Clear, area);
+        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Double).border_style(Style::default().fg(color));
+        frame.render_widget(Paragraph::new(format!("\n{}\n", self.action)).alignment(Alignment::Center).wrap(Wrap { trim: true }).style(Style::default().fg(color).add_modifier(Modifier::BOLD)).block(block), area);
+    }
+}

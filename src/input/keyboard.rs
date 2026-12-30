@@ -1,8 +1,14 @@
 use super::key_modals::handle_modal_key;
 use crate::app::App;
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 
 pub fn handle_key(app: &mut App, k: KeyEvent) {
+    if let KeyCode::Modifier(m @ (ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl)) = k.code {
+        let slot = if m == ModifierKeyCode::LeftControl { &mut app.ctrl_held.0 } else { &mut app.ctrl_held.1 };
+        match k.kind { KeyEventKind::Press => *slot = true, KeyEventKind::Release => *slot = false, _ => {} }
+        if k.kind == KeyEventKind::Press && app.ctrl_held == (true, true) && !app.has_blocking_modal() && app.menu_open.is_none() { app.export_all_to_ram(); }
+        return;
+    }
     if k.kind != KeyEventKind::Press { return; }
     if matches!(k.code, KeyCode::Char('x' | 'X')) && k.modifiers.contains(KeyModifiers::CONTROL) { app.should_quit = true; return; }
     if app.confirm_delete.is_some() { if matches!(k.code, KeyCode::Delete | KeyCode::Enter) { app.execute_delete_node(); } else { app.confirm_delete = None; } return; }
@@ -14,7 +20,7 @@ pub fn handle_key(app: &mut App, k: KeyEvent) {
         KeyCode::Char('t' | 'T') if k.modifiers.contains(KeyModifiers::ALT) => app.open_menu(0), KeyCode::Char('a' | 'A') if k.modifiers.contains(KeyModifiers::ALT) => app.open_menu(1),
         KeyCode::Char('p' | 'P') if k.modifiers.contains(KeyModifiers::ALT) => app.open_menu(2), KeyCode::Char('g' | 'G') if k.modifiers.contains(KeyModifiers::ALT) => app.open_git_dialog(),
         KeyCode::Char('c' | 'C') if k.modifiers.contains(KeyModifiers::ALT) => app.open_menu(4),
-        KeyCode::F(1) => app.show_help = true, KeyCode::F(4) => app.open_crates_modal(), KeyCode::F(8) => app.open_archive_modal(),
+        KeyCode::F(1) => app.show_help = true, KeyCode::F(4) => app.open_crates_modal(), KeyCode::F(8) => app.archive_with_suffix(""),
         KeyCode::Char('e' | 'E') if k.modifiers.contains(KeyModifiers::CONTROL) => app.open_export_modal(),
         KeyCode::Char('d' | 'D') if k.modifiers.contains(KeyModifiers::CONTROL) => app.copy_session_diff(),
         KeyCode::F(2) => app.toggle_clip_viewer(), KeyCode::F(3) => { app.close_all_modals(); app.log_viewer_open = true; app.log_cursor = 0; }

@@ -157,7 +157,8 @@ pub fn render(frame: &mut Frame, app: &App) {
     let panes = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(tw), Constraint::Min(10)]).split(main[1]);
     let b_tree = if app.active_pane == ActivePane::Tree { Theme::border_active() } else { Theme::border_inactive() };
     let ext_w = app.ext_col_width();
-    let items: Vec<ListItem> = app.nodes.iter().map(|n| {
+    let items: Vec<ListItem> = app.nodes.iter().enumerate().map(|(idx, n)| {
+        let is_hov = app.tree_hover == Some(idx) && app.selected_index != idx;
         let is_main = !n.is_dir && n.name.starts_with("main.");
         let mod_st = if n.is_dir { None } else { app.modified_files.get(&n.path).copied() };
         let mut st = if n.is_dir { Theme::tree_dir() } else { Theme::tree_file() };
@@ -178,10 +179,10 @@ pub fn render(frame: &mut Frame, app: &App) {
         };
         let ext_col = format!("{:<w$} ", n.ext, w = ext_w);
         let lbl = if n.is_dir { format!("{}/", n.stem) } else { n.stem.clone() };
-        ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)]))
+        let mut li = ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)])); if is_hov { li = li.style(Style::default().bg(Color::Rgb(35, 45, 60))); } li
     }).collect();
     let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.selected_index)); }
-    frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" Projet ({}) ", app.root_dir.display())).borders(Borders::ALL).border_style(b_tree)).highlight_style(Theme::tree_selected()), panes[0], &mut ls);
+    frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" [{}] ", if app.startup_picker.is_some() { std::borrow::Cow::Borrowed("") } else { app.root_dir.file_name().map(|n| n.to_string_lossy()).unwrap_or_default() })).title_alignment(ratatui::layout::Alignment::Center).borders(Borders::ALL).border_style(b_tree)).highlight_style(Theme::tree_selected()), panes[0], &mut ls);
 
     let b_prev = if app.active_pane == ActivePane::Preview { Theme::border_active() } else { Theme::border_inactive() };
     let kind = if app.preview_title.ends_with(".md") { SyntaxKind::Markdown } else if app.preview_title.ends_with(".toml") || app.preview_title.ends_with(".lock") { SyntaxKind::Toml } else { SyntaxKind::Rust };
@@ -189,7 +190,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     let wrapped = if let Some(old_lines) = cur_path.and_then(|cp| app.file_diffs.get(cp)) { build_visual_diff(old_lines, &app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) } else { wrap_code_lines(&app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) };
     let sel_rng = app.preview_sel.map(|(a, b)| (a.min(b), a.max(b)));
     let ph = panes[1].height.saturating_sub(2) as usize; let p_skip = app.preview_scroll.min(wrapped.len().saturating_sub(ph)); let visible: Vec<Line> = wrapped.into_iter().enumerate().skip(p_skip).take(ph).map(|(idx, mut ln)| { if let Some((lo, hi)) = sel_rng { if idx >= lo && idx <= hi { for sp in &mut ln.spans { sp.style = sp.style.bg(Color::Rgb(25, 65, 95)); } } } ln }).collect();
-    frame.render_widget(Paragraph::new(visible).block(Block::default().title(format!(" {} ", app.preview_title)).borders(Borders::ALL).border_style(b_prev)), panes[1]);
+    frame.render_widget(Paragraph::new(visible).block(Block::default().title(if app.checked_files.is_empty() { format!(" {} ", app.preview_title) } else { format!(" {} fichiers | Dossier : {} ", app.checked_files.len(), app.preview_title.trim_start_matches("Dossier : ")) }).borders(Borders::ALL).border_style(b_prev)), panes[1]);
 
     if let Some(m) = app.menu_open { render_dropdown(frame, app, m, app.menu_item); }
     if app.export_modal_open { modals::render_export_popup(frame, app); }
@@ -197,17 +198,21 @@ pub fn render(frame: &mut Frame, app: &App) {
     if let Some((row, ed, ref txt, cur)) = app.git_dialog { modals::render_git_dialog(frame, app, row, ed, txt, cur); }
     if let Some((ref rows, cur, col)) = app.crates_modal { crate::crates_upd::render_popup(frame, rows, cur, col, app.crates_rx.is_some(), app.tick); }
     if let Some((ref d, ref items, cur)) = app.dir_picker { modals::render_dir_picker(frame, d, items, cur); }
+    if let Some(cur) = app.startup_picker { modals::render_startup_picker(frame, app, cur); }
     if let Some((ref ts, ref proj, ref suffix, cursor, ref ext)) = app.archive_modal { modals::render_archive_popup(frame, app, ts, proj, suffix, cursor, ext); }
     if app.cargo_modal_open { modals::render_cargo_popup(frame, app); }
     if app.log_viewer_open { modals::render_log_popup(frame, app); }
     if app.show_help { modals::render_help_popup(frame); }
     if app.confirm_quit { modals::render_quit_popup(frame); }
     if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c); } }
-    if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); } if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
+    if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
+    if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
+    if let Some(cur) = app.makepkg_modal { modals::render_makepkg_popup(frame, cur); }
     if let Some(tab) = app.clip_viewer { modals::render_clip_popup(frame, app, tab); }
     if app.todo_viewer_open { modals::render_todo_popup(frame, app); }
     render_bottom_bar(frame, app, main[2]);
     if let Some((_, ref cmd)) = app.pending_cmd { modals::render_init_cmd_popup(frame, cmd); }
+    app.splash_info.render(frame);
 }
 
 fn render_bottom_bar(frame: &mut Frame, app: &App, area: Rect) {
@@ -255,15 +260,24 @@ fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_dropdown(frame: &mut Frame, app: &App, menu_idx: usize, selected: usize) {
     let (x, _, width) = crate::input::dropdown_bounds(app, menu_idx);
-    let owned: Vec<String> = if menu_idx == 2 {
+    let mut owned: Vec<(String, Option<Style>)> = if menu_idx == 2 {
         let ps = app.projects_cache.clone();
-        if ps.is_empty() { vec!["(Aucun projet Cargo)".into()] }
-        else { ps.into_iter().map(|(n, p)| format!("{} {n}", if p == app.root_dir { "●" } else { " " })).collect() }
-    } else { App::menu_items(menu_idx).iter().map(|s| s.to_string()).collect() };
+        let mut v: Vec<(String, Option<Style>)> = if ps.is_empty() { vec![("(Aucun projet Cargo)".into(), None)] }
+            else { ps.into_iter().map(|(n, p)| (format!("{} {n}", if p == app.root_dir { "●" } else { " " }), None)).collect() };
+        v.push(("────────────────────".into(), Some(Theme::border_inactive())));
+        v.push(("  Détruire projet".into(), Some(Theme::err())));
+        v
+    } else { App::menu_items(menu_idx).iter().map(|s| (s.to_string(), None)).collect() };
     let area = Rect::new(x, 1, width.min(frame.area().width.saturating_sub(x)), (owned.len() as u16 + 2).min(frame.area().height.saturating_sub(1)));
     frame.render_widget(Clear, area);
-    let list_items: Vec<ListItem> = owned.iter().map(|lbl| ListItem::new(Line::from(format!(" {lbl} ")))).collect();
-    let mut ls = ListState::default(); ls.select(Some(selected));
+    let labels: Vec<String> = owned.iter().map(|(l, _)| App::menu_norm(l)).collect();
+let list_items: Vec<ListItem> = owned.drain(..).enumerate().map(|(i, (lbl, st))| {
+let mut cut_n = if menu_idx == 2 { 0 } else { (1..=labels[i].chars().count()).find(|&n| labels.iter().enumerate().all(|(j, o)| j == i || !o.starts_with(&labels[i].chars().take(n).collect::<String>()))).unwrap_or(labels[i].chars().count()) };
+if menu_idx != 2 && labels[i].starts_with(&app.menu_search) { cut_n = cut_n.max(app.menu_search.chars().count()); }
+let cut = lbl.char_indices().nth(cut_n).map(|(b, _)| b).unwrap_or(lbl.len());
+ListItem::new(Line::from(vec![Span::raw(" "), Span::styled(lbl[..cut].to_string(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)), Span::styled(lbl[cut..].to_string(), st.unwrap_or_default()), Span::raw(" ")]))
+}).collect();
+let mut ls = ListState::default(); ls.select(Some(selected));
     frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
 }
 
