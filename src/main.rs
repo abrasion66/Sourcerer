@@ -84,6 +84,7 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     let mut app = App::new(env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    clipboard::clear();
     let clip_rx = clipboard::spawn_watcher();
     let orig_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -98,6 +99,102 @@ fn main() -> io::Result<()> {
     res
 }
 
+fn poll_git(app: &mut App) {
+    if let Some(ref rx) = app.git_rx {
+        if let Ok((ok, lbl, out)) = rx.try_recv() {
+            app.git_rx = None;
+            app.modal = Some(crate::app::Modal::Cargo); app.cargo_scroll = 0;
+            if ok { app.git_log_cache = crate::git::recent_commits(&app.root_dir); app.refresh_git_stage(); if lbl.contains("push") { app.archive_with_suffix("PUSH"); } }
+            app.status_message = if ok { format!("✓ {lbl} terminé") } else { format!("✗ {lbl} en erreur") };
+            app.cargo_output = Some((lbl, ok, out));
+            play_alert_sound(app.sound_mode, !ok);
+        }
+    }
+}
+
+fn poll_crates(app: &mut App) {
+    if let Some(ref rx) = app.crates_info_rx {
+        if let Ok((title, body)) = rx.try_recv() { app.crates_info_rx = None; app.crates_info = Some((title, body, 0)); }
+    }
+    if let Some(ref rx) = app.crates_rx {
+        if let Ok(rows) = rx.try_recv() {
+            app.crates_rx = None;
+            let (cur, col) = app.crates_modal.as_ref().map(|(_, c, cl)| (*c, *cl)).unwrap_or((0, 0));
+            let max_idx = rows.len().saturating_sub(1);
+            let idx=cur.min(max_idx); let col=if col==0 { rows.get(idx).map(|r| if r.minor_upd.is_some() {1} else if r.major_bump.is_some() {2} else {0}).unwrap_or(0) } else {col}; app.crates_modal = Some((rows, idx, col));
+        }
+    }
+}
+
+fn poll_restore(app: &mut App) {
+    if let Some(ref rx) = app.restore_rx {
+        if let Ok((ok, name)) = rx.try_recv() {
+            app.restore_rx = None;
+            if ok { app.modified_files.clear(); app.file_diffs.clear(); app.rebuild_tree(); app.load_selected_preview(); app.status_message = format!("✓ Archive restaurée : {name}"); }
+            else { app.status_message = format!("✗ Échec restauration : {name}"); }
+            play_alert_sound(app.sound_mode, !ok);
+        }
+    }
+}
+
+fn poll_archive(app: &mut App) {
+    if let Some(ref rx) = app.archive_rx {
+        if let Ok((ok, fname, sz)) = rx.try_recv() {
+            app.archive_rx = None;
+            app.archive_modal = None;
+            if ok { app.splash_info.positive("Archive créée"); app.status_message = format!("✓ Archive : {fname} ({})", App::fmt_size(sz)); app.refresh_last_archive(); }
+            else { app.status_message = "✗ Échec création archive (7z/zip)".into(); }
+            play_alert_sound(app.sound_mode, !ok);
+        }
+    }
+}
+
+fn poll_cargo(app: &mut App, term: &mut ratatui::DefaultTerminal) {
+    if let Some(ref rx) = app.cargo_rx {
+        let mut finished = None;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                CargoMsg::Unit => { app.cargo_units += 1; } CargoMsg::FinalPhase => { app.cargo_link_started.get_or_insert_with(std::time::Instant::now); }
+                CargoMsg::Line(l) => { if let Some((_, _, ref mut out)) = app.cargo_output { if !out.is_empty() { out.push(char::from(10)); } out.push_str(&l); } }
+                CargoMsg::Done(ok) => { finished = Some(ok); }
+            }
+        }
+        if let Some(ok) = finished {
+            let elapsed = app.cargo_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0); let link_elapsed = app.cargo_link_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
+            app.confirm_cancel_cargo = false;
+            if let Some(cmd) = app.cargo_running.take() {
+                if ok && (cmd.starts_with("cargo build") || cmd.starts_with("cargo run")) { app.modified_files.clear(); app.file_diffs.clear(); }
+                if ok && cmd.starts_with("cargo build") && elapsed > 0.05 {
+                    let (_, loc) = estimation::count_rust_stats(&app.root_dir.join("src"));
+                    estimation::save_build_stat(&app.project_bin_name(), elapsed, loc, app.cargo_units, link_elapsed);
+                }
+                app.status_message = if ok { format!("✓ {cmd} terminé ({elapsed:.2}s)") } else { format!("✗ {cmd} en erreur") };
+                if app.crates_backup.is_some() {
+                    if !ok && cmd.starts_with("cargo update") { app.rollback_crates(); app.status_message = "✗ Update refusée, Cargo.toml restauré".into(); }
+                    else if ok && cmd.starts_with("cargo update") { app.crates_check_pending = true; app.status_message = "✓ Update OK, check de compatibilité...".into(); }
+                    else if ok && cmd.starts_with("cargo check") { app.crates_backup = None; app.status_message = "✓ Update compatible, check propre".into(); }
+                    else if !ok && cmd.starts_with("cargo check") { app.status_message = "✗ Check KO après update : [B] rollback ou corrige le code".into(); }
+                }
+                play_alert_sound(app.sound_mode, !ok);
+                if app.cargo_return_pending {
+                    app.cargo_return_pending = false;
+                    let out_txt = app.cargo_output.as_ref().map(|(_, _, o)| o.clone()).unwrap_or_default();
+                    let nl = char::from(10);
+                    app.copy(crate::clipboard::Dest::Both, &format!("Retour de {cmd} dans Sourcerer :{nl}{nl}{out_txt}"), None);
+                    app.status_message = format!("{cmd} → copié, Ctrl+V dans le chat");
+                }
+            }
+            if ok && app.self_exec_after_build { self_exec_sourcerer(&app.root_dir); }
+            app.self_exec_after_build = false; app.cargo_rx = None;
+            if let Some((_, ref mut st_ok, ref mut out)) = app.cargo_output {
+                *st_ok = ok;
+                if out.trim().is_empty() { *out = "✓ Aucun avertissement ni erreur.".into(); }
+                app.cargo_scroll = out.lines().count().saturating_sub(term.size().map(|s| (s.height as usize * 70 / 100).saturating_sub(2)).unwrap_or(15));
+            }
+        }
+    }
+}
+
 fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::mpsc::Receiver<ClipEvent>) -> io::Result<()> {
     while !app.should_quit {
         while let Ok(ev) = clip_rx.try_recv() {
@@ -107,6 +204,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                         let auto_ok = cargo_cmd.starts_with("cargo clippy") || cargo_cmd.starts_with("cargo test") || cargo_cmd.starts_with("cargo check");
                         if auto_ok && !app.handled_hashes.contains(&hash) {
                             app.handled_hashes.insert(hash); clipboard::save_hash(hash);
+                            app.cargo_return_pending = cmd.trim_start().starts_with("BIP RETOUR #");
                             app.launch_custom_cargo(cargo_cmd);
                         } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
                             app.pending_cmd = Some((hash, cmd)); app.status_message = format!("Confirmer : {cargo_cmd} ?"); play_alert_sound(app.sound_mode, false);
@@ -153,72 +251,14 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             } else { app.run_git_preset(crate::git::GitTab::Push); }
         } _ => {} } } }
 
-        if let Some(ref rx) = app.git_rx {
-            if let Ok((ok, lbl, out)) = rx.try_recv() {
-                app.git_rx = None;
-                app.cargo_modal_open = true; app.cargo_scroll = 0;
-                if ok { app.git_log_cache = crate::git::recent_commits(&app.root_dir); app.refresh_git_stage(); }
-                app.status_message = if ok { format!("✓ {lbl} terminé") } else { format!("✗ {lbl} en erreur") };
-                app.cargo_output = Some((lbl, ok, out));
-                play_alert_sound(app.sound_mode, !ok);
-            }
-        }
-        if let Some(ref rx) = app.crates_rx {
-            if let Ok(rows) = rx.try_recv() {
-                app.crates_rx = None;
-                let (cur, col) = app.crates_modal.as_ref().map(|(_, c, cl)| (*c, *cl)).unwrap_or((0, 0));
-                let max_idx = rows.len().saturating_sub(1);
-                app.crates_modal = Some((rows, cur.min(max_idx), col));
-            }
-        }
-        if let Some(ref rx) = app.restore_rx {
-            if let Ok((ok, name)) = rx.try_recv() {
-                app.restore_rx = None;
-                if ok { app.modified_files.clear(); app.file_diffs.clear(); app.rebuild_tree(); app.load_selected_preview(); app.status_message = format!("✓ Archive restaurée : {name}"); }
-                else { app.status_message = format!("✗ Échec restauration : {name}"); }
-                play_alert_sound(app.sound_mode, !ok);
-            }
-        }
-        if let Some(ref rx) = app.archive_rx {
-            if let Ok((ok, fname, sz)) = rx.try_recv() {
-                app.archive_rx = None;
-                app.archive_modal = None;
-                if ok { app.splash_info.positive("Archive créée"); app.status_message = format!("✓ Archive : {fname} ({})", App::fmt_size(sz)); app.refresh_last_archive(); }
-                else { app.status_message = "✗ Échec création archive (7z/zip)".into(); }
-                play_alert_sound(app.sound_mode, !ok);
-            }
-        }
-        if let Some(ref rx) = app.cargo_rx {
-            let mut finished = None;
-            while let Ok(msg) = rx.try_recv() {
-                match msg {
-                    CargoMsg::Unit => { app.cargo_units += 1; } CargoMsg::FinalPhase => { app.cargo_link_started.get_or_insert_with(std::time::Instant::now); }
-                    CargoMsg::Line(l) => { if let Some((_, _, ref mut out)) = app.cargo_output { if !out.is_empty() { out.push(char::from(10)); } out.push_str(&l); } }
-                    CargoMsg::Done(ok) => { finished = Some(ok); }
-                }
-            }
-            if let Some(ok) = finished {
-                let elapsed = app.cargo_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0); let link_elapsed = app.cargo_link_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
-                app.confirm_cancel_cargo = false;
-                if let Some(cmd) = app.cargo_running.take() {
-                    if ok && (cmd.starts_with("cargo build") || cmd.starts_with("cargo run")) { app.modified_files.clear(); app.file_diffs.clear(); }
-                    if ok && cmd.starts_with("cargo build") && elapsed > 0.05 {
-                        let (_, loc) = estimation::count_rust_stats(&app.root_dir.join("src"));
-                        estimation::save_build_stat(&app.project_bin_name(), elapsed, loc, app.cargo_units, link_elapsed);
-                    }
-                    app.status_message = if ok { format!("✓ {cmd} terminé ({elapsed:.2}s)") } else { format!("✗ {cmd} en erreur") };
-                    play_alert_sound(app.sound_mode, !ok);
-                }
-                if ok && app.self_exec_after_build { self_exec_sourcerer(&app.root_dir); }
-                app.self_exec_after_build = false; app.cargo_rx = None;
-                if let Some((_, ref mut st_ok, ref mut out)) = app.cargo_output {
-                    *st_ok = ok;
-                    if out.trim().is_empty() { *out = "✓ Aucun avertissement ni erreur.".into(); }
-                    app.cargo_scroll = out.lines().count().saturating_sub(term.size().map(|s| (s.height as usize * 70 / 100).saturating_sub(2)).unwrap_or(15));
-                }
-            }
-        }
+        poll_git(app);
+        poll_crates(app);
+        poll_restore(app);
+        poll_archive(app);
+        poll_cargo(app, term);
+        if app.crates_check_pending && app.cargo_running.is_none() { app.crates_check_pending = false; app.launch_custom_cargo("cargo check --color never".into()); }
 
+        let (ctw, cth) = term.size().map(|s| (s.width, s.height)).unwrap_or((100, 30)); app.clamp_scrolls(ctw, cth);
         term.draw(|f| ui::render(f, app))?;
         if event::poll(Duration::from_millis(50))? {
             let (tw, th) = term.size().map(|s| (s.width, s.height)).unwrap_or((100, 30));

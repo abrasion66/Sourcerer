@@ -15,6 +15,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivePane { Tree, Preview }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modal { Help, Log, Todo, Clip, Git, Config, Crates, Export, Archive, DirPicker, Startup, Cargo }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipTab { Clipboard, Primary }
 #[derive(Debug, Clone)]
 pub enum CargoMsg { Line(String), Unit, FinalPhase, Done(bool) }
@@ -26,36 +28,36 @@ pub struct TreeNode { pub path: PathBuf, pub name: String, pub stem: String, pub
 pub type DirPickerState = (PathBuf, Vec<(String, PathBuf)>, usize);
 pub struct App {
     pub root_dir: PathBuf, pub nodes: Vec<TreeNode>, pub selected_index: usize, pub active_pane: ActivePane,
-    pub show_help: bool, pub confirm_quit: bool, pub confirm_cancel_cargo: bool, pub confirm_delete: Option<PathBuf>, pub destroy_project_modal: Option<(String, usize)>, pub makepkg_modal: Option<usize>,
-    pub cargo_modal_open: bool, pub cargo_cursor: usize, pub cargo_output: Option<(String, bool, String)>,
+    pub modal: Option<Modal>, pub confirm_quit: bool, pub confirm_cancel_cargo: bool, pub confirm_delete: Option<PathBuf>, pub destroy_project_modal: Option<(String, usize)>, pub makepkg_modal: Option<usize>,
+    pub cargo_cursor: usize, pub cargo_output: Option<(String, bool, String)>,
     pub cargo_scroll: usize, pub cargo_running: Option<String>, pub cargo_rx: Option<Receiver<CargoMsg>>, pub cargo_abort: Option<Arc<AtomicBool>>, pub cargo_started: Option<std::time::Instant>, pub cargo_verbose: [u8; 4], pub cargo_units: usize, pub cargo_link_started: Option<std::time::Instant>, pub cargo_est_cache: (usize, Option<f64>, usize, f64),
     pub tick: usize, pub self_exec_after_build: bool, pub self_exec_now: bool, pub open_tui_editor: bool,
-    pub log_viewer_open: bool, pub todo_viewer_open: bool, pub todo_expanded: Option<usize>, pub todo_scroll: usize, pub todo_items: Vec<String>, pub todo_cursor: usize, pub todo_edit: Option<(bool, String, usize)>, pub cmd_logs: Vec<CmdLog>, pub unseen_logs: HashSet<usize>, pub log_cursor: usize, pub log_expanded: Option<usize>, pub log_scroll: usize,
+    pub todo_scroll: usize, pub todo_items: Vec<String>, pub todo_cursor: usize, pub todo_edit: Option<(bool, String, usize)>, pub cmd_logs: Vec<CmdLog>, pub unseen_logs: HashSet<usize>, pub log_cursor: usize, pub log_expanded: Option<usize>, pub log_scroll: usize,
     pub preview_title: String, pub preview_lines: Vec<String>, pub preview_scroll: usize, pub preview_sel: Option<(usize, usize)>, pub preview_drag_dir: i8,
     pub status_message: String, pub should_quit: bool, pub handled_hashes: HashSet<u64>, pub pending_cmd: Option<(u64, String)>,
     pub clip_viewer: Option<ClipTab>, pub clip_contents: (String, String), pub clip_scroll: usize,
     pub hovered_top: Option<usize>, pub tree_hover: Option<usize>, pub menu_open: Option<usize>, pub menu_item: usize, pub menu_search: String, pub sound_mode: u8,
-    pub ctrl_held: (bool, bool), pub splash_info: SplashInfo, pub export_modal_open: bool, pub export_cursor: usize, pub checked_files: HashSet<PathBuf>, pub include_directives: bool,
+    pub ctrl_held: (bool, bool), pub splash_info: SplashInfo, pub export_cursor: usize, pub checked_files: HashSet<PathBuf>, pub include_directives: bool,
     pub archive_modal: Option<(String, String, String, usize, String)>,
     pub archive_fmt: String, pub archive_lvl: u8, pub archive_dir: PathBuf,
-    pub last_archive_info: String, pub archive_list: Vec<(String, PathBuf, u64, String)>, pub archive_cursor: usize, pub archive_btn: usize, pub dir_picker: Option<DirPickerState>, pub startup_picker: Option<usize>, pub config_modal: Option<(usize, usize)>, pub projects_dir: PathBuf, pub projects_cache: Vec<(String, PathBuf)>, pub export_dir: PathBuf, pub dir_picker_target: u8, pub archive_rx: Option<Receiver<(bool, String, u64)>>, pub restore_rx: Option<Receiver<(bool, String)>>, pub restore_hold: Option<std::time::Instant>, pub git_hold: Option<(crate::git::GitTab, std::time::Instant)>, pub crates_modal: Option<(Vec<crate::crates_upd::CrateRow>, usize, usize)>, pub crates_rx: Option<Receiver<Vec<crate::crates_upd::CrateRow>>>, pub git_dialog: Option<(crate::git::GitTab, bool, String, usize)>, pub git_remote_cache: String, pub github_user: String, pub config_gh_edit: Option<(String, usize)>, pub git_is_repo_cache: bool, pub saved_commits: Vec<String>, pub commit_cursor: usize, pub commit_scroll: usize, pub commit_expanded: Option<usize>, pub git_right_focus: bool, pub git_rx: Option<Receiver<(bool, String, String)>>, pub git_status_data: Option<(String, Vec<crate::git::StatusRow>, usize, bool)>, pub git_status_scroll: usize, pub git_log_cache: Vec<(bool, String, String, String)>, pub git_log_scroll: usize, pub git_staged_set: HashSet<String>, pub git_stage_cursor: usize, pub modified_files: HashMap<PathBuf, u8>, pub file_diffs: HashMap<PathBuf, Vec<String>>, pub last_replayed_norm: Option<u64>, pub force_next: bool,
+    pub last_archive_info: String, pub archive_list: Vec<(String, PathBuf, u64, String)>, pub archive_cursor: usize, pub archive_btn: usize, pub dir_picker: Option<DirPickerState>, pub startup_picker: Option<usize>, pub config_modal: Option<(usize, usize)>, pub projects_dir: PathBuf, pub projects_cache: Vec<(String, PathBuf)>, pub export_dir: PathBuf, pub dir_picker_target: u8, pub archive_rx: Option<Receiver<(bool, String, u64)>>, pub restore_rx: Option<Receiver<(bool, String)>>, pub restore_hold: Option<std::time::Instant>, pub git_hold: Option<(crate::git::GitTab, std::time::Instant)>, pub crates_modal: Option<(Vec<crate::crates_upd::CrateRow>, usize, usize)>, pub crates_rx: Option<Receiver<Vec<crate::crates_upd::CrateRow>>>, pub crates_backup: Option<(String, String)>, pub crates_check_pending: bool, pub crates_info: Option<(String, String, usize)>, pub crates_info_rx: Option<Receiver<(String, String)>>, pub cargo_return_pending: bool, pub git_dialog: Option<(crate::git::GitTab, bool, String, usize)>, pub git_remote_cache: String, pub github_user: String, pub config_gh_edit: Option<(String, usize)>, pub git_is_repo_cache: bool, pub saved_commits: Vec<String>, pub commit_cursor: usize, pub commit_scroll: usize, pub commit_expanded: Option<usize>, pub git_right_focus: bool, pub git_rx: Option<Receiver<(bool, String, String)>>, pub git_status_data: Option<(String, Vec<crate::git::StatusRow>, usize, bool)>, pub git_status_scroll: usize, pub git_log_cache: Vec<(bool, String, String, String)>, pub git_log_scroll: usize, pub git_staged_set: HashSet<String>, pub git_stage_cursor: usize, pub modified_files: HashMap<PathBuf, u8>, pub file_diffs: HashMap<PathBuf, Vec<String>>, pub last_replayed_norm: Option<u64>, pub force_next: bool,
 }
 
 impl App {
     pub fn new(root_dir: PathBuf) -> Self {
         let mut app = Self {
             root_dir, nodes: Vec::new(), selected_index: 0, active_pane: ActivePane::Tree,
-            show_help: false, confirm_quit: false, confirm_cancel_cargo: false, confirm_delete: None, destroy_project_modal: None, makepkg_modal: None,
-            cargo_modal_open: false, cargo_cursor: 0, cargo_output: None, cargo_scroll: 0, cargo_running: None, cargo_rx: None, cargo_abort: None, cargo_started: None, cargo_verbose: [1, 1, 1, 1], cargo_units: 0, cargo_link_started: None, cargo_est_cache: (0, None, 0, 0.0),
+            modal: None, confirm_quit: false, confirm_cancel_cargo: false, confirm_delete: None, destroy_project_modal: None, makepkg_modal: None,
+            cargo_cursor: 0, cargo_output: None, cargo_scroll: 0, cargo_running: None, cargo_rx: None, cargo_abort: None, cargo_started: None, cargo_verbose: [1, 1, 1, 1], cargo_units: 0, cargo_link_started: None, cargo_est_cache: (0, None, 0, 0.0),
             tick: 0, self_exec_after_build: false, self_exec_now: false, open_tui_editor: false,
-            log_viewer_open: false, todo_viewer_open: false, todo_expanded: None, todo_scroll: 0, todo_items: Vec::new(), todo_cursor: 0, todo_edit: None, cmd_logs: Vec::new(), unseen_logs: HashSet::new(), log_cursor: 0, log_expanded: None, log_scroll: 0,
+            todo_scroll: 0, todo_items: Vec::new(), todo_cursor: 0, todo_edit: None, cmd_logs: Vec::new(), unseen_logs: HashSet::new(), log_cursor: 0, log_expanded: None, log_scroll: 0,
             preview_title: "Aucun fichier".into(), preview_lines: Vec::new(), preview_scroll: 0, preview_sel: None, preview_drag_dir: 0,
             status_message: "Prêt".into(), should_quit: false, handled_hashes: HashSet::new(), pending_cmd: None,
             clip_viewer: None, clip_contents: (String::new(), String::new()), clip_scroll: 0,
             hovered_top: None, tree_hover: None, menu_open: None, menu_item: 0, menu_search: String::new(), sound_mode: 3,
-            ctrl_held: (false, false), splash_info: SplashInfo::default(), export_modal_open: false, export_cursor: 0, checked_files: HashSet::new(), include_directives: true,
+            ctrl_held: (false, false), splash_info: SplashInfo::default(), export_cursor: 0, checked_files: HashSet::new(), include_directives: true,
             archive_modal: None, archive_fmt: "7z".into(), archive_lvl: 1, archive_dir: clipboard::default_archive_dir(),
-            last_archive_info: String::new(), archive_list: Vec::new(), archive_cursor: 0, archive_btn: 0, dir_picker: None, startup_picker: None, config_modal: None, projects_dir: clipboard::default_projects_dir(), projects_cache: Vec::new(), export_dir: clipboard::default_archive_dir(), dir_picker_target: 0, archive_rx: None, restore_rx: None, restore_hold: None, git_hold: None, crates_modal: None, crates_rx: None, git_dialog: None, git_remote_cache: String::new(), github_user: String::new(), config_gh_edit: None, git_is_repo_cache: false, saved_commits: Vec::new(), commit_cursor: 0, commit_scroll: 0, commit_expanded: None, git_right_focus: false, git_rx: None, git_status_data: None, git_status_scroll: 0, git_log_cache: Vec::new(), git_log_scroll: 0, git_staged_set: HashSet::new(), git_stage_cursor: 0, modified_files: HashMap::new(), file_diffs: HashMap::new(), last_replayed_norm: None, force_next: false,
+            last_archive_info: String::new(), archive_list: Vec::new(), archive_cursor: 0, archive_btn: 0, dir_picker: None, startup_picker: None, config_modal: None, projects_dir: clipboard::default_projects_dir(), projects_cache: Vec::new(), export_dir: clipboard::default_archive_dir(), dir_picker_target: 0, archive_rx: None, restore_rx: None, restore_hold: None, git_hold: None, crates_modal: None, crates_rx: None, crates_backup: None, crates_check_pending: false, crates_info: None, crates_info_rx: None, cargo_return_pending: false, git_dialog: None, git_remote_cache: String::new(), github_user: String::new(), config_gh_edit: None, git_is_repo_cache: false, saved_commits: Vec::new(), commit_cursor: 0, commit_scroll: 0, commit_expanded: None, git_right_focus: false, git_rx: None, git_status_data: None, git_status_scroll: 0, git_log_cache: Vec::new(), git_log_scroll: 0, git_staged_set: HashSet::new(), git_stage_cursor: 0, modified_files: HashMap::new(), file_diffs: HashMap::new(), last_replayed_norm: None, force_next: false,
         };
         let (sm, af, al, ad, pd, ed, vb, ghu, last_p) = clipboard::load_config(); app.github_user = ghu;
         app.sound_mode = sm; app.archive_fmt = af; app.archive_lvl = al; app.archive_dir = ad; app.projects_dir = pd; app.export_dir = ed; app.cargo_verbose = vb;
@@ -73,7 +75,7 @@ impl App {
     pub fn menu_items(idx: usize) -> &'static [&'static str] {
         match idx {
             0 => &["Source > Text (Ctrl+E)", "Archivage (F8)", "Dépendances (F4)", "Cargo (c)", "GitHub (Alt+G)", "Rafraîchir (r)", "Package Arch"],
-            1 => &["Presse-papiers (F2)", "Journal commandes (F3)", "Todo List (F5)"],
+            1 => &["Presse-papiers (F2)", "Journal commandes (F3)", "TODO List (F5)"],
             _ => &[],
         }
     }
@@ -97,6 +99,18 @@ impl App {
         out.sort_by_key(|a| a.0.to_lowercase());
         out
     }
+    pub fn notify_ok(&mut self, msg: impl Into<String>) { let m = msg.into(); self.status_message = format!("✓ {}", m); self.splash_info.positive(m); }
+    pub fn notify_err(&mut self, msg: impl Into<String>) { let m = msg.into(); self.status_message = format!("✗ {}", m); self.splash_info.negative(m); }
+    pub fn notify_color(&mut self, msg: impl Into<String>, color: ratatui::style::Color, sticky: bool) { let m = msg.into(); self.status_message = m.clone(); self.splash_info.colored(m, color, sticky); }
+    pub fn copy(&mut self, dest: crate::clipboard::Dest, text: &str, msg: Option<String>) {
+        let (suffix, color) = match dest { crate::clipboard::Dest::Primary => (" → 1er (clic milieu)", crate::theme::Theme::INFO), crate::clipboard::Dest::Both => (" → 1er + 2e", ratatui::style::Color::Cyan) };
+        crate::clipboard::write(dest, text);
+        if let Some(m) = msg { self.notify_color(format!("{}{}", m, suffix), color, false); }
+    }
+    pub fn copy_file(&mut self, path: &std::path::Path, msg: impl Into<String>) { crate::clipboard::write_file_uri(path); self.notify_color(format!("{} → 2e (Ctrl+V)", msg.into()), crate::theme::Theme::OK, false); }
+    pub fn git_init_action(&mut self) { self.git_dialog = None; match crate::git::init_repo(&self.root_dir) { Ok(m) => { self.git_is_repo_cache = true; self.rebuild_tree(); self.status_message = m; } Err(e) => self.status_message = format!("✗ {}", e) } }
+    pub fn git_hold_start(&mut self, tab: crate::git::GitTab) { self.git_hold.get_or_insert_with(|| (tab, std::time::Instant::now())); }
+    pub fn git_select_tab(&mut self, tab: crate::git::GitTab) { if tab.enabled(self.git_is_repo_cache) { self.git_dialog = Some((tab, false, String::new(), 0)); } }
     pub fn switch_project(&mut self, dir: PathBuf) {
         self.root_dir = dir;
         self.selected_index = 0; self.preview_scroll = 0; self.checked_files.clear(); self.modified_files.clear();
@@ -114,20 +128,26 @@ impl App {
         };
         self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), lbl.into(), args));
     }
+    pub fn active_modal(&self) -> Option<Modal> {
+        if self.modal.is_some() { self.modal }
+        else if self.clip_viewer.is_some() { Some(Modal::Clip) }
+        else if self.git_dialog.is_some() { Some(Modal::Git) } else if self.config_modal.is_some() { Some(Modal::Config) }
+        else if self.crates_modal.is_some() { Some(Modal::Crates) }
+        else if self.archive_modal.is_some() { Some(Modal::Archive) } else if self.dir_picker.is_some() { Some(Modal::DirPicker) }
+        else if self.startup_picker.is_some() { Some(Modal::Startup) }
+        else { None }
+    }
     pub fn has_blocking_modal(&self) -> bool {
-        self.show_help || self.confirm_quit || self.confirm_cancel_cargo || self.confirm_delete.is_some() || self.destroy_project_modal.is_some() || self.makepkg_modal.is_some()
-            || self.pending_cmd.is_some() || self.cargo_modal_open || self.export_modal_open
-            || self.config_modal.is_some() || self.git_dialog.is_some() || self.crates_modal.is_some()
-            || self.dir_picker.is_some() || self.startup_picker.is_some() || self.archive_modal.is_some() || self.clip_viewer.is_some()
-            || self.log_viewer_open || self.todo_viewer_open
+        self.active_modal().is_some() || self.confirm_quit || self.confirm_cancel_cargo || self.confirm_delete.is_some()
+            || self.destroy_project_modal.is_some() || self.makepkg_modal.is_some() || self.pending_cmd.is_some()
     }
     pub fn close_all_modals(&mut self) {
-        self.menu_open = None; self.show_help = false; self.confirm_quit = false; self.confirm_delete = None; self.destroy_project_modal = None; self.makepkg_modal = None;
-        self.clip_viewer = None; self.log_viewer_open = false; self.log_expanded = None;
-        self.todo_viewer_open = false; self.todo_expanded = None; self.todo_edit = None;
-        self.export_modal_open = false; self.archive_modal = None; self.dir_picker = None; self.startup_picker = None;
+        self.menu_open = None; self.confirm_quit = false; self.confirm_delete = None; self.destroy_project_modal = None; self.makepkg_modal = None;
+        self.clip_viewer = None; self.log_expanded = None; self.todo_edit = None;
+        self.archive_modal = None; self.dir_picker = None; self.startup_picker = None;
         self.config_modal = None; self.config_gh_edit = None; self.crates_modal = None; self.git_dialog = None;
-        if self.cargo_running.is_none() { self.cargo_modal_open = false; self.cargo_output = None; self.git_status_data = None; }
+        if self.cargo_running.is_none() { self.modal = None; self.cargo_output = None; self.git_status_data = None; }
+        else if self.modal != Some(Modal::Cargo) { self.modal = None; }
     }
     pub fn sort_git_status(&mut self, col: usize) {
         if let Some((_, ref mut rows, ref mut cur_c, ref mut desc)) = self.git_status_data {
@@ -174,24 +194,54 @@ impl App {
             (0, 0) => self.open_export_modal(), (0, 1) => self.open_archive_modal(), (0, 2) => self.open_crates_modal(), (0, 3) => self.open_cargo_modal(),
             (0, 4) => self.open_git_dialog(),
             (0, 5) => { self.refresh_view(); self.status_message = "Arborescence rafraîchie".into(); } (0, 6) => self.open_makepkg_modal(),
-            (1, 0) => self.toggle_clip_viewer(), (1, 1) => { self.log_viewer_open = true; self.log_cursor = 0; } (1, 2) => { self.todo_viewer_open = true; self.todo_expanded = None; } _ => {}
+            (1, 0) => self.toggle_clip_viewer(), (1, 1) => { self.modal = Some(crate::app::Modal::Log); self.log_cursor = 0; } (1, 2) => { self.modal = Some(crate::app::Modal::Todo); } _ => {}
         }
     }
     pub fn open_crates_modal(&mut self) { self.close_all_modals(); self.crates_modal = Some((Vec::new(), 0, 0)); self.crates_rx = Some(crate::crates_upd::spawn_fetch(self.root_dir.clone())); }
-    pub fn apply_crate_col(&mut self) {
-        let Some((rows, cur, col)) = self.crates_modal.clone() else { return; };
-        let Some(r) = rows.get(cur) else { return; };
-        let ver = match col { 0 => Some(r.current.clone()), 1 => r.minor_upd.clone(), 2 => r.major_bump.clone(), _ => None };
-        if let Some(v) = ver {
-            self.archive_with_suffix("CRATES");
-            if crate::crates_upd::set_cargo_toml_ver(&self.root_dir, &r.name, &v) {
-                self.crates_modal = None; self.refresh_view();
-                self.launch_custom_cargo(format!("cargo update -p {}", r.name));
-                self.status_message = format!("✓ {} -> {} (Cargo.toml + cargo update)", r.name, v);
+    pub fn apply_crate_plan(&mut self) {
+        let Some((rows, _, _)) = self.crates_modal.clone() else { return; };
+        let plan: Vec<(String,String)> = rows.iter().filter(|r| r.checked).filter_map(|r| r.target().map(|v| (r.name.clone(), v.to_string()))).collect();
+        if plan.is_empty() { self.status_message = "Aucune crate sélectionnée".into(); return; }
+        self.archive_with_suffix("CRATES");
+        let toml_bak = std::fs::read_to_string(self.root_dir.join("Cargo.toml")).unwrap_or_default();
+        let lock_bak = std::fs::read_to_string(self.root_dir.join("Cargo.lock")).unwrap_or_default();
+        for (name, ver) in &plan {
+            if !crate::crates_upd::set_cargo_toml_ver(&self.root_dir, name, ver) {
+                self.status_message = format!("✗ {name} : Cargo.toml non modifié"); return;
             }
-        } else { self.crates_modal = None; }
+        }
+        self.crates_backup = Some((toml_bak, lock_bak));
+        self.crates_modal = None; self.refresh_view();
+        self.launch_custom_cargo("cargo update --color never".into());
+        self.status_message = format!("⏳ {} crate(s) en cours...", plan.len());
     }
 
+    pub fn rollback_crates(&mut self) {
+        if let Some((tb, lb)) = self.crates_backup.take() {
+            let _ = std::fs::write(self.root_dir.join("Cargo.toml"), tb);
+            let _ = std::fs::write(self.root_dir.join("Cargo.lock"), lb);
+            self.refresh_view();
+            self.status_message = "↩ Rollback crates : Cargo.toml + Cargo.lock restaurés".into();
+        }
+    }
+    pub fn clamp_scrolls(&mut self, tw: u16, th: u16) {
+        fn wrapped(text: &str, w: usize) -> usize { text.lines().map(|l| (l.chars().count() / w.max(10)) + 1).sum() }
+        let (tw, th) = (tw as usize, th as usize);
+        let pv: usize = self.preview_lines.iter().map(|l| (l.chars().count() / (tw / 2).max(10)) + 1).sum();
+        self.preview_scroll = self.preview_scroll.min(pv.saturating_sub(th.saturating_sub(4)));
+        if let Some((_, _, ref out)) = self.cargo_output {
+            let max = wrapped(out, tw * 78 / 100).saturating_sub(th * 74 / 100);
+            self.cargo_scroll = self.cargo_scroll.min(max);
+        }
+        let clip_max = wrapped(&self.clip_contents.0, tw * 76 / 100).max(wrapped(&self.clip_contents.1, tw * 76 / 100)).saturating_sub(th * 72 / 100);
+        self.clip_scroll = self.clip_scroll.min(clip_max);
+        if let Some((_, ref body, ref mut sc)) = self.crates_info {
+            *sc = (*sc).min(wrapped(body, tw * 80 / 100).saturating_sub(th * 56 / 100));
+        }
+        if let Some((_, ref rows, _, _)) = self.git_status_data { self.git_status_scroll = self.git_status_scroll.min(rows.len().saturating_sub(th * 60 / 100)); }
+        self.git_log_scroll = self.git_log_scroll.min(self.git_log_cache.len().saturating_sub(th * 60 / 100));
+        self.commit_scroll = self.commit_scroll.min(self.saved_commits.len().saturating_sub(th * 60 / 100));
+    }
     pub fn rebuild_tree(&mut self) {
         let prev = self.nodes.get(self.selected_index).map(|n| n.path.clone());
         self.nodes.clear();
@@ -237,9 +287,10 @@ impl App {
     pub fn move_down(&mut self) { match self.active_pane { ActivePane::Tree if self.selected_index + 1 < self.nodes.len() => { self.selected_index += 1; self.load_selected_preview(); } ActivePane::Preview if self.preview_scroll + 1 < self.preview_lines.len() => { self.preview_scroll += 1; } _ => {} } }
     pub fn page_up(&mut self) { self.preview_scroll = self.preview_scroll.saturating_sub(15); }
     pub fn page_down(&mut self) { if !self.preview_lines.is_empty() { self.preview_scroll = (self.preview_scroll + 15).min(self.preview_lines.len() - 1); } }
+    pub fn nav_list(cursor: &mut usize, len: usize, delta: isize) { if len > 0 { *cursor = (*cursor as isize + delta).clamp(0, len as isize - 1) as usize; } }
+    pub fn nav_scroll(scroll: &mut usize, delta: isize) { *scroll = (*scroll as isize + delta).max(0) as usize; }
     pub fn nav_expandable(cursor: &mut usize, expanded: Option<usize>, scroll: &mut usize, len: usize, delta: isize) {
-        if expanded.is_some() { *scroll = (*scroll as isize + delta).max(0) as usize; }
-        else if len > 0 { *cursor = (*cursor as isize + delta).clamp(0, len as isize - 1) as usize; }
+        if expanded.is_some() { Self::nav_scroll(scroll, delta); } else { Self::nav_list(cursor, len, delta); }
     }
     pub fn ext_col_width(&self) -> usize { self.nodes.iter().map(|n| n.ext.chars().count()).max().unwrap_or(2).max(2) }
     pub fn tree_pane_width(&self, total_w: u16) -> u16 {

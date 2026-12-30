@@ -4,7 +4,7 @@ use crate::theme::Theme;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,23 +193,23 @@ pub fn render(frame: &mut Frame, app: &App) {
     frame.render_widget(Paragraph::new(visible).block(Block::default().title(if app.checked_files.is_empty() { format!(" {} ", app.preview_title) } else { format!(" {} fichiers | Dossier : {} ", app.checked_files.len(), app.preview_title.trim_start_matches("Dossier : ")) }).borders(Borders::ALL).border_style(b_prev)), panes[1]);
 
     if let Some(m) = app.menu_open { render_dropdown(frame, app, m, app.menu_item); }
-    if app.export_modal_open { modals::render_export_popup(frame, app); }
+    if app.modal == Some(crate::app::Modal::Export) { modals::render_export_popup(frame, app); }
     if let Some((cat, row)) = app.config_modal { modals::render_config_popup(frame, app, cat, row); }
     if let Some((row, ed, ref txt, cur)) = app.git_dialog { modals::render_git_dialog(frame, app, row, ed, txt, cur); }
-    if let Some((ref rows, cur, col)) = app.crates_modal { crate::crates_upd::render_popup(frame, rows, cur, col, app.crates_rx.is_some(), app.tick); }
+    if let Some((ref rows, cur, col)) = app.crates_modal { crate::crates_upd::render_popup(frame, rows, cur, col, app.crates_rx.is_some(), app.tick, app.crates_info.as_ref()); }
     if let Some((ref d, ref items, cur)) = app.dir_picker { modals::render_dir_picker(frame, d, items, cur); }
     if let Some(cur) = app.startup_picker { modals::render_startup_picker(frame, app, cur); }
     if let Some((ref ts, ref proj, ref suffix, cursor, ref ext)) = app.archive_modal { modals::render_archive_popup(frame, app, ts, proj, suffix, cursor, ext); }
-    if app.cargo_modal_open { modals::render_cargo_popup(frame, app); }
-    if app.log_viewer_open { modals::render_log_popup(frame, app); }
-    if app.show_help { modals::render_help_popup(frame); }
+    if app.modal == Some(crate::app::Modal::Cargo) { modals::render_cargo_popup(frame, app); }
+    if app.modal == Some(crate::app::Modal::Log) { modals::render_log_popup(frame, app); }
+    if app.modal == Some(crate::app::Modal::Help) { modals::render_help_popup(frame); }
     if app.confirm_quit { modals::render_quit_popup(frame); }
     if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c); } }
     if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
     if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
     if let Some(cur) = app.makepkg_modal { modals::render_makepkg_popup(frame, cur); }
     if let Some(tab) = app.clip_viewer { modals::render_clip_popup(frame, app, tab); }
-    if app.todo_viewer_open { modals::render_todo_popup(frame, app); }
+    if app.modal == Some(crate::app::Modal::Todo) { modals::render_todo_popup(frame, app); }
     render_bottom_bar(frame, app, main[2]);
     if let Some((_, ref cmd)) = app.pending_cmd { modals::render_init_cmd_popup(frame, cmd); }
     app.splash_info.render(frame);
@@ -281,6 +281,11 @@ let mut ls = ListState::default(); ls.select(Some(selected));
     frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
 }
 
+pub fn modal_area(frame: &mut Frame, percent_x: u16, percent_y: u16) -> Rect { let area = centered_rect(percent_x, percent_y, frame.area()); frame.render_widget(Clear, area); area }
+pub fn modal_block<'a>(title: impl Into<Line<'a>>, style: Style, rounded: bool) -> Block<'a> {
+    let b = Block::default().title(title.into()).borders(Borders::ALL).border_style(style);
+    if rounded { b.border_type(BorderType::Rounded) } else { b }
+}
 pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
     let v = Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage((100 - percent_y) / 2), Constraint::Percentage(percent_y), Constraint::Percentage((100 - percent_y) / 2)]).split(r);
     Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage((100 - percent_x) / 2), Constraint::Percentage(percent_x), Constraint::Percentage((100 - percent_x) / 2)]).split(v[1])[1]

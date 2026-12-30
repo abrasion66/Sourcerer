@@ -234,6 +234,6 @@ help: consider changing this to be mutable"#;
 help: consider importing this struct
  1 + use std::fs;";
         let (cmd, _) = super::repair_cargo_error(sample, "cargo check").unwrap();
-        assert!(cmd.contains("src/my\x27file.rs"));
+        assert!(cmd.contains("src/my") && cmd.contains("file.rs") && !cmd.contains("src/my'file.rs"));
     }
 }

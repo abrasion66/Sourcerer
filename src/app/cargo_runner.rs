@@ -1,5 +1,4 @@
 use super::{App, CargoMsg};
-use crate::clipboard;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -7,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 impl App {
-    pub fn open_cargo_modal(&mut self) { self.close_all_modals(); self.cargo_modal_open = true; self.cargo_cursor = 0; self.cargo_output = None; self.cargo_scroll = 0; }
+    pub fn open_cargo_modal(&mut self) { self.close_all_modals(); self.modal = Some(crate::app::Modal::Cargo); self.cargo_cursor = 0; self.cargo_output = None; self.cargo_scroll = 0; }
     pub fn contains_cargo_cmd(cmd: &str) -> Option<String> {
         let mut outside = String::with_capacity(cmd.len());
         let mut in_sq = false;
@@ -35,7 +34,7 @@ impl App {
         if bin == "sourcerer" { self.self_exec_now = true; return; }
         if pkill_first { self.kill_project_process_silent(); }
         self.confirm_cancel_cargo = false;
-        self.cargo_modal_open = false;
+        self.modal = None;
         self.cargo_output = None;
         self.cargo_running = None;
         self.cargo_rx = None;
@@ -55,7 +54,7 @@ impl App {
         if let Some(flag) = self.cargo_abort.take() { flag.store(true, Ordering::Relaxed); }
         let was_running = self.cargo_running.take().is_some();
         self.confirm_cancel_cargo = false;
-        self.cargo_modal_open = false;
+        self.modal = None;
         self.cargo_output = None;
         self.cargo_rx = None;
         if was_running { self.status_message = "⏹ Commande Cargo interrompue".into(); }
@@ -67,7 +66,7 @@ impl App {
         let dir = self.root_dir.clone();
         let (tx, rx) = mpsc::channel(); let abort = Arc::new(AtomicBool::new(false)); self.cargo_abort = Some(abort.clone());
         self.close_all_modals();
-        self.cargo_modal_open = true; self.cargo_running = Some(cmd.clone()); self.cargo_started = Some(std::time::Instant::now()); self.cargo_units = 0; self.cargo_link_started = None; let proj_bin = self.project_bin_name(); self.cargo_est_cache = crate::estimation::snapshot_for_build(&self.root_dir, &proj_bin); self.cargo_output = Some((cmd.clone(), true, String::new())); self.cargo_rx = Some(rx); self.cargo_scroll = 0;
+        self.modal = Some(crate::app::Modal::Cargo); self.cargo_running = Some(cmd.clone()); self.cargo_started = Some(std::time::Instant::now()); self.cargo_units = 0; self.cargo_link_started = None; let proj_bin = self.project_bin_name(); self.cargo_est_cache = crate::estimation::snapshot_for_build(&self.root_dir, &proj_bin); self.cargo_output = Some((cmd.clone(), true, String::new())); self.cargo_rx = Some(rx); self.cargo_scroll = 0;
         self.status_message = format!("En cours : {cmd}...");
         std::thread::spawn(move || {
             let Ok(mut child) = Command::new("fish").args(["-c", &cmd]).current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
@@ -99,8 +98,7 @@ impl App {
     pub fn copy_cargo_output(&mut self) {
         if let Some((ref cmd, _, ref out)) = self.cargo_output {
             let nl = char::from(10);
-            clipboard::write_both(&format!("Retour de `{cmd}` dans Sourcerer :{nl}{nl}```{nl}{out}{nl}```"));
-            self.status_message = format!("✓ Sortie de {cmd} copiée (Ctrl+V)");
+            self.copy(crate::clipboard::Dest::Both, &format!("Retour de `{cmd}` dans Sourcerer :{nl}{nl}```{nl}{out}{nl}```"), Some(format!("Sortie de {cmd} copiée")));
         }
     }
 }

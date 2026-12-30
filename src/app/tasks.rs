@@ -23,7 +23,7 @@ impl App {
     pub fn add_todo(&mut self, msg: String) {
         let proj = self.project_bin_name();
         push_unique_item(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj, &msg);
-        self.status_message = format!("✓ Todo ajouté (F5) : {msg}"); self.splash_info.colored(format!("Todo ajouté : {msg}"), ratatui::style::Color::Rgb(80, 170, 255), false);
+        self.notify_color(format!("TODO ajouté : {msg}"), crate::theme::Theme::INFO, false);
     }
     pub fn promote_todo_to_commit(&mut self) {
         if !self.saved_commits.is_empty() {
@@ -35,7 +35,6 @@ impl App {
         if self.todo_cursor >= self.todo_items.len() && self.todo_cursor > 0 { self.todo_cursor -= 1; }
         clipboard::save_lines("todo", &self.project_bin_name(), &self.todo_items);
         self.add_saved_commit(msg.clone());
-        self.archive_with_suffix("TODO");
         self.open_git_dialog();
         if self.git_is_repo_cache { self.git_dialog = Some((crate::git::GitTab::Push, false, String::new(), 0)); }
         self.status_message = format!("✓ Prêt pour Commit & Push : {msg}");
@@ -43,7 +42,7 @@ impl App {
     pub fn save_todo_edit(&mut self, is_new: bool, msg: String) {
         let proj = self.project_bin_name();
         if let Some(m) = upsert_item(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj, is_new, &msg) {
-            self.status_message = format!("✓ Todo sauvegardé : {m}");
+            self.status_message = format!("✓ TODO sauvegardé : {m}");
         }
     }
     pub fn remove_todo(&mut self) { let proj = self.project_bin_name(); remove_at_cursor(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj); }
@@ -67,8 +66,7 @@ impl App {
         let shm = clipboard::ram_dir().join("commit.txt");
         match std::fs::write(&shm, &out) {
             Ok(_) => {
-                clipboard::write_file_uri(&shm);
-                self.status_message = format!("✓ commit.txt ({} entrée(s)) prêt à coller (Ctrl+V)", self.saved_commits.len());
+                self.copy_file(&shm, format!("commit.txt {} entrée(s) en RAM", self.saved_commits.len()));
             }
             Err(e) => { self.status_message = format!("✗ Erreur RAM commit.txt : {e}"); }
         }
@@ -76,7 +74,7 @@ impl App {
     pub fn add_saved_commit(&mut self, msg: String) {
         let proj = self.project_bin_name();
         push_unique_item(&mut self.saved_commits, &mut self.commit_cursor, "commits", &proj, &msg);
-        self.status_message = format!("✓ Commit ajouté (Alt+G) : {msg}");
+        self.notify_ok(format!("Commit ajouté : {msg}"));
     }
     pub fn update_saved_commit(&mut self, msg: String) {
         let proj = self.project_bin_name();

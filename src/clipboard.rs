@@ -58,7 +58,7 @@ pub fn spawn_watcher() -> Receiver<ClipEvent> {
                                 let msg = body.strip_prefix("TODO:").unwrap_or("").trim();
                                 if !msg.is_empty() { let _ = tx.send(ClipEvent::CommitTag { hash: h, msg: msg.into() }); }
                             } else { let _ = tx.send(ClipEvent::Incomplete { hash: h }); }
-                        } else if let Some(start) = tr.find("BIP FORCE #").or_else(|| tr.find("BIP #")).or_else(|| tr.find("cls;")) {
+                        } else if let Some(start) = tr.find("BIP FORCE #").or_else(|| tr.find("BIP RETOUR #")).or_else(|| tr.find("BIP #")).or_else(|| tr.find("cls;")) {
                             let c = tr[start..].trim();
                             let _ = tx.send(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into() } } else { ClipEvent::Incomplete { hash: h } });
                         }
@@ -77,13 +77,14 @@ fn run_wl_copy(args: &[&str], data: &[u8]) {
         std::thread::spawn(move || { let _ = child.wait(); });
     }
 }
-pub fn write_primary(text: &str) {
+pub fn clear() { LAST_SELF_HASH.store(hash_str(""), Ordering::Relaxed); run_wl_copy(&["--clear"], b""); run_wl_copy(&["--primary", "--clear"], b""); }
+pub enum Dest { Primary, Both }
+pub fn write(dest: Dest, text: &str) {
     LAST_SELF_HASH.store(hash_str(text), Ordering::Relaxed);
-    run_wl_copy(&["--primary", "--trim-newline"], text.as_bytes());
-}
-pub fn write_both(text: &str) {
-    write_primary(text);
-    run_wl_copy(&["--trim-newline"], text.as_bytes());
+    match dest {
+        Dest::Primary => run_wl_copy(&["--primary", "--trim-newline"], text.as_bytes()),
+        Dest::Both => { run_wl_copy(&["--primary", "--trim-newline"], text.as_bytes()); run_wl_copy(&["--trim-newline"], text.as_bytes()); }
+    }
 }
 pub fn write_file_uri(path: &std::path::Path) { run_wl_copy(&["--type", "text/uri-list"], format!("file://{}", path.display()).as_bytes()); }
 pub fn default_archive_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Documents") }

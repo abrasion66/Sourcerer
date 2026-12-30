@@ -4,6 +4,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+fn is_read_cmd(clean: &str) -> bool { let bins = ["grep", "sed", "awk", "cat", "head", "tail", "rg", "find", "ls"]; let segs: Vec<&str> = clean.split(&[';', '&', '|']).map(str::trim).filter(|s| !s.is_empty()).collect(); !segs.is_empty() && !clean.contains('>') && segs.iter().all(|seg| bins.contains(&seg.split_whitespace().next().unwrap_or(""))) }
+
 impl App {
     pub fn toggle_clip_viewer(&mut self) { self.close_all_modals();
         self.clip_scroll = 0; self.clip_contents = clipboard::read_both();
@@ -42,7 +44,7 @@ impl App {
     }
     fn format_log_title(&self, cmd: &str) -> (String, String) {
         let tr_cmd = cmd.strip_prefix("cls;").unwrap_or(cmd).trim();
-        let (raw_title, raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #").or_else(|| tr_cmd.strip_prefix("BIP #")) {
+        let (raw_title, raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR #")).or_else(|| tr_cmd.strip_prefix("BIP #")) {
             if let Some((ttl, code)) = rest.split_once(char::from(10)) { (Some(ttl.trim()), code.trim()) }
             else { (None, cmd.trim()) }
         } else { (None, tr_cmd) };
@@ -66,6 +68,18 @@ impl App {
         };
         (label.chars().take(240).collect(), raw_clean.to_string())
     }
+    fn push_cmd_log(&mut self, id: usize, ok: bool, sanitized: bool, preview: String, error_output: String) { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok, sanitized, restored: false, reverted: false, duplicate: false, preview, error_output }); if self.cmd_logs.len() > 50 { self.cmd_logs.truncate(50); } }
+    fn mark_modified_in(&mut self, text: &str, state: u8) { for n in &self.nodes { if !n.is_dir && text.contains(&n.name) { self.modified_files.insert(n.path.clone(), state); } } }
+    fn finish_log(&mut self, kind: u8, msg: String, status: Option<String>) {
+        self.persist_logs(); self.refresh_view(); self.log_cursor = 0; self.log_scroll = 0;
+        match kind {
+            1 => self.notify_color(msg, crate::theme::Theme::WARN, false),
+            2 => { self.copy_latest_log_error_only(); self.notify_err(msg); }
+            3 => { self.copy_latest_log_error_only(); self.notify_color(msg, crate::theme::Theme::RESTORED, true); }
+            _ => { self.status_message = msg.clone(); self.splash_info.positive(msg); }
+        }
+        if let Some(st) = status { self.status_message = st; }
+    }
     pub fn execute_auto_cmd(&mut self, hash: u64, cmd: String) -> bool {
         self.handled_hashes.insert(hash); clipboard::save_hash(hash);
         let (preview, raw_owned) = self.format_log_title(&cmd);
@@ -73,7 +87,7 @@ impl App {
         let id = self.cmd_logs.first().map(|l| l.id + 1).unwrap_or(1);
         let (clean, fix_notes) = match crate::autofix::fix_command(raw_clean) {
             Ok((c, notes)) => (c, notes),
-            Err(e) => { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok: false, sanitized: false, restored: false, reverted: false, duplicate: false, preview: preview.clone(), error_output: e }); self.persist_logs();  self.log_cursor = 0; self.log_scroll = 0; self.status_message = format!("#{id:03} ERREUR : {preview}"); self.splash_info.negative(format!("#{id:03} ERREUR : {preview}")); for n in &self.nodes { if !n.is_dir && raw_clean.contains(&n.name) { self.modified_files.insert(n.path.clone(), 2); } } return false; }
+            Err(e) => { self.push_cmd_log(id, false, false, preview.clone(), e); self.mark_modified_in(raw_clean, 2); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); return false; }
         };
         
         let snap = self.snap_ram();
@@ -109,28 +123,24 @@ Sortie :
 
 Erreur :
 {stderr}") };
-                self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok, sanitized, restored: false, reverted: false, duplicate: false, preview: preview.clone(), error_output: detail });
-                if self.cmd_logs.len() > 50 { self.cmd_logs.truncate(50); }
+                self.push_cmd_log(id, ok, sanitized, preview.clone(), detail.clone());
+                let want_return = cmd.trim_start().starts_with("BIP RETOUR #");
                 let bypass = std::mem::take(&mut self.force_next) || cmd.trim_start().starts_with("BIP FORCE #");
                 if let Some(f) = if bypass { None } else { self.check_ram(&snap) } { for part in f.split(", ") { self.modified_files.insert(self.root_dir.join(part), 1); } if let Some(l) = self.cmd_logs.first_mut() { l.ok = false; l.restored = true; l.error_output = format!("🛡 Bouclier RAM : {f} restauré depuis la mémoire.
 
-{}", l.error_output); } self.persist_logs(); self.refresh_view(); self.status_message = format!("🛡 Alerte : {f} vidé — restauré depuis la RAM"); self.splash_info.colored(format!("Bouclier RAM : {f} restauré"), ratatui::style::Color::Rgb(255, 130, 255), true);  self.log_cursor = 0; self.log_scroll = 0; self.log_scroll = 0; return false; }
+{}", l.error_output); } self.finish_log(3, format!("Bouclier RAM : {f} restauré → copié 1er + 2e"), None); return false; }
                 let mut changed = Vec::new();
                 for (path, old_b) in &snap { if fs::read(path).map(|b| &b != old_b).unwrap_or(false) { changed.push(path.clone()); self.file_diffs.entry(path.clone()).or_insert_with(|| String::from_utf8_lossy(old_b).lines().map(crate::ui::clean_display_line).collect()); } }
                 if !changed.is_empty() { let st = if ok { 0 } else { 2 }; for p in changed { self.modified_files.insert(p, st); } }
-                self.persist_logs(); self.refresh_view();
                 if ok {
-                    let bins = ["grep", "sed", "awk", "cat", "head", "tail", "rg", "find", "ls"];
-                    let segs: Vec<&str> = clean.split(&[';', '&', '|']).map(str::trim).filter(|s| !s.is_empty()).collect();
-                    let is_read = !segs.is_empty() && !clean.contains('>') && segs.iter().all(|seg| { let first = seg.split_whitespace().next().unwrap_or(""); bins.contains(&first) });
-                    if is_read && !stdout.is_empty() { clipboard::write_primary(&stdout); self.status_message = format!("#{id:03} {preview} (→ PRIMARY)"); }
-                    else { self.status_message = format!("#{id:03} {preview}"); }
-                    if sanitized { self.splash_info.colored(format!("#{id:03} {preview}"), ratatui::style::Color::Rgb(255, 220, 40), false); } else { self.splash_info.positive(format!("#{id:03} {preview}")); }
-                     self.log_cursor = 0; self.log_scroll = 0; self.log_scroll = 0;
-                } else { for n in &self.nodes { if !n.is_dir && clean.contains(&n.name) { self.modified_files.insert(n.path.clone(), 2); } } self.status_message = format!("#{id:03} ERREUR : {preview}"); self.splash_info.negative(format!("#{id:03} ERREUR : {preview}"));  self.log_cursor = 0; self.log_scroll = 0; }
+                    let is_read = is_read_cmd(&clean);
+                    if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail, None); }
+                    let st = if is_read || want_return { format!("#{id:03} {preview} → copié, Ctrl+V dans le chat") } else { format!("#{id:03} {preview}") };
+                    self.finish_log(if sanitized { 1 } else { 0 }, format!("#{id:03} {preview}"), Some(st));
+                } else { self.mark_modified_in(&clean, 2); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); }
                 ok
             }
-            Err(e) => { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok: false, sanitized: false, restored: false, reverted: false, duplicate: false, preview, error_output: format!("Erreur fish : {e}") });  self.log_cursor = 0; self.log_scroll = 0; self.status_message = format!("✗ #{id:03} Erreur fish"); self.splash_info.negative(format!("#{id:03} Erreur fish")); false }
+            Err(e) => { self.push_cmd_log(id, false, false, preview, format!("Erreur fish : {e}")); self.finish_log(2, format!("#{id:03} Erreur fish → copié 1er + 2e"), None); false }
         }
     }
     pub fn toggle_log_expand(&mut self, open_only: Option<bool>) {
@@ -219,9 +229,16 @@ Erreur :
             let target = clipboard::ram_dir().join("diff.txt");
             let payload = format!("Diff de session dans `{}` :{nl}```diff{nl}{diffs}```", self.project_bin_name());
             match fs::write(&target, &payload) {
-                Ok(_) => { clipboard::write_file_uri(&target); self.status_message = format!("✓ Diff ({} fichier(s)) en RAM (/dev/shm/diff.txt) prêt à coller (Ctrl+V)", self.file_diffs.len()); }
+                Ok(_) => { self.copy_file(&target, format!("Diff {} fichier(s) en RAM", self.file_diffs.len())); }
                 Err(e) => { self.status_message = format!("✗ Erreur diff RAM : {e}"); }
             }
+        }
+    }
+    pub fn copy_latest_log_error_only(&mut self) {
+        if let Some(entry) = self.cmd_logs.first() {
+            let nl = char::from(10); let sep = format!("{nl}Erreur :{nl}");
+            let err_only = entry.error_output.split_once(&sep).map(|(_, e)| e.trim()).filter(|e| !e.is_empty()).unwrap_or(entry.error_output.trim()).to_string();
+            self.copy(crate::clipboard::Dest::Both, &err_only, None);
         }
     }
     pub fn copy_selected_log_error(&mut self) {
@@ -229,8 +246,8 @@ Erreur :
             let nl = char::from(10);
             let sep = format!("{nl}Erreur :{nl}");
             let err_only = entry.error_output.split_once(&sep).map(|(_, e)| e.trim()).filter(|e| !e.is_empty()).unwrap_or(entry.error_output.trim());
-            clipboard::write_both(&format!("{}{nl}```{nl}{err_only}{nl}```", entry.preview));
-            self.status_message = format!("✓ Titre + Erreur #{:03} copiés", entry.id);
+            let payload = format!("{}{nl}```{nl}{err_only}{nl}```", entry.preview); let msg = format!("Titre + Erreur #{:03} copiés", entry.id);
+            self.copy(crate::clipboard::Dest::Both, &payload, Some(msg));
         }
     }
     pub fn persist_logs(&self) {

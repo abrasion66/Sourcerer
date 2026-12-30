@@ -1,3 +1,4 @@
+use crate::theme::Theme;
 use ratatui::{layout::{Alignment, Rect}, style::{Color, Modifier, Style}, widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap}, Frame};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -6,8 +7,8 @@ pub struct SplashInfo { until: Option<Instant>, negative: bool, action: String, 
 
 impl SplashInfo {
     fn jitter(&mut self) { let n = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0); self.dx = (n % 31) as i16 - 15; self.dy = ((n / 31) % 25) as i16 - 12; }
-    pub fn positive(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = false; self.color = Color::Rgb(50, 225, 90); self.until = Some(Instant::now() + Duration::from_secs(1)); }
-    pub fn negative(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = true; self.color = Color::Rgb(255, 65, 65); self.until = None; }
+    pub fn positive(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = false; self.color = Theme::OK; self.until = Some(Instant::now() + Duration::from_secs(1)); }
+    pub fn negative(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = true; self.color = Theme::ERR; self.until = None; }
     pub fn colored(&mut self, action: impl Into<String>, color: Color, sticky: bool) { self.jitter(); self.action = action.into(); self.color = color; self.negative = sticky; self.until = if sticky { None } else { Some(Instant::now() + Duration::from_secs(1)) }; }
     pub fn close_negative(&mut self) -> bool { if self.negative && !self.action.is_empty() { self.action.clear(); self.negative = false; true } else { false } }
     pub fn render(&self, frame: &mut Frame) {
@@ -20,4 +21,11 @@ impl SplashInfo {
         let block = Block::default().borders(Borders::ALL).border_type(BorderType::Double).border_style(Style::default().fg(color));
         frame.render_widget(Paragraph::new(format!("\n{}\n", self.action)).alignment(Alignment::Center).wrap(Wrap { trim: true }).style(Style::default().fg(color).add_modifier(Modifier::BOLD)).block(block), area);
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SplashInfo;
+    #[test] fn negatif_attend_clic() { let mut s = SplashInfo::default(); s.negative("Erreur"); assert!(s.close_negative()); assert!(!s.close_negative()); }
+    #[test] fn positif_ne_bloque_pas() { let mut s = SplashInfo::default(); s.positive("OK"); assert!(!s.close_negative()); }
 }

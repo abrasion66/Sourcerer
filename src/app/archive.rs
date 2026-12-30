@@ -136,7 +136,7 @@ impl App {
         }
         self.dir_picker = Some((dir, items, 0));
     }
-    pub fn open_export_modal(&mut self) { self.close_all_modals(); self.rebuild_tree(); self.export_cursor = self.selected_index.min(self.nodes.len().saturating_sub(1)); self.export_modal_open = true; }
+    pub fn open_export_modal(&mut self) { self.close_all_modals(); self.rebuild_tree(); self.export_cursor = self.selected_index.min(self.nodes.len().saturating_sub(1)); self.modal = Some(crate::app::Modal::Export); }
     pub fn is_node_checked(&self, node: &TreeNode) -> bool {
         if !node.is_dir { return self.checked_files.contains(&node.path); }
         let desc: Vec<_> = self.nodes.iter().filter(|n| !n.is_dir && n.path.starts_with(&node.path)).collect();
@@ -184,10 +184,10 @@ impl App {
     }
     pub fn export_checked_sources(&mut self, to_ram: bool) {
         let (out, count) = self.collect_checked_sources();
-        self.export_modal_open = false;
+        self.modal = None;
         let target = if to_ram { crate::clipboard::ram_dir().join(format!("{}_rust.txt", self.root_dir.file_name().map(|n| n.to_string_lossy().replace(" ", "_")).unwrap_or_else(|| "projet".into()))) } else { let _ = fs::create_dir_all(&self.export_dir); self.export_dir.join("source.txt") };
         match fs::write(&target, &out) {
-            Ok(_) if to_ram => { crate::clipboard::write_file_uri(&target); self.status_message = format!("✓ En RAM ({}) prêt à coller (Ctrl+V)", target.display()); }
+            Ok(_) if to_ram => { self.copy_file(&target, "Source en RAM"); }
             Ok(_) => { self.status_message = format!("✓ Exporté dans {} ({count} fichiers)", target.display()); self.rebuild_tree(); }
             Err(e) => { self.status_message = format!("✗ Erreur {} : {e}", if to_ram { "RAM" } else { "export" }); }
         }
