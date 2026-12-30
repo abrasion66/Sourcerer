@@ -74,8 +74,8 @@ impl App {
         self.persist_logs(); self.refresh_view(); self.log_cursor = 0; self.log_scroll = 0;
         match kind {
             1 => self.notify_color(msg, crate::theme::Theme::WARN, false),
-            2 => { self.copy_latest_log_error_only(); self.notify_err(msg); }
-            3 => { self.copy_latest_log_error_only(); self.notify_color(msg, crate::theme::Theme::RESTORED, true); }
+            2 => { self.copy_latest_log_error_only(); self.status_message = format!("✗ {msg}"); self.splash_info.negative(format!("{msg} → Ctrl+V dans le chat")); }
+            3 => { self.copy_latest_log_error_only(); self.status_message = msg.clone(); self.splash_info.colored(format!("{msg} → Ctrl+V dans le chat"), crate::theme::Theme::RESTORED, true); }
             _ => { self.status_message = msg.clone(); self.splash_info.positive(msg); }
         }
         if let Some(st) = status { self.status_message = st; }
@@ -136,7 +136,7 @@ Erreur :
                     let is_read = is_read_cmd(&clean);
                     if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail, None); }
                     let st = if is_read || want_return { format!("#{id:03} {preview} → copié, Ctrl+V dans le chat") } else { format!("#{id:03} {preview}") };
-                    self.finish_log(if sanitized { 1 } else { 0 }, format!("#{id:03} {preview}"), Some(st));
+                    self.finish_log(if sanitized { 1 } else { 0 }, format!("#{id:03} {preview}"), Some(st)); if is_read || want_return { self.splash_info.rainbow("copié, Ctrl+V dans le chat"); }
                 } else { self.mark_modified_in(&clean, 2); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); }
                 ok
             }
@@ -152,21 +152,6 @@ Erreur :
                 None => if self.log_expanded == Some(self.log_cursor) { None } else { Some(self.log_cursor) },
             };
         }
-    }
-    pub fn revert_selected_log(&mut self) {
-        let Some(entry) = self.cmd_logs.get(self.log_cursor).cloned() else { return; };
-        let script = if entry.reverted {
-            crate::reverse::extract_cmd(&entry.error_output)
-        } else {
-            let Some(inv) = crate::reverse::build_reverse_cmd(&entry.error_output) else { self.status_message = "⚠ Commande non inversible".into(); return; };
-            inv
-        };
-        let ok = Command::new("fish").args(["-c", &script]).current_dir(&self.root_dir).status().map(|s| s.success()).unwrap_or(false);
-        if ok {
-            if let Some(l) = self.cmd_logs.iter_mut().find(|x| x.id == entry.id) { l.reverted = !l.reverted; }
-            self.persist_logs(); self.refresh_view();
-            self.status_message = if !entry.reverted { format!("↩ #{} inversée (barrée)", entry.id) } else { format!("↪ #{} rétablie", entry.id) };
-        } else { self.status_message = format!("✗ Échec inversion #{}", entry.id); }
     }
     pub fn autofix_selected_log(&mut self) {
         let Some(entry) = self.cmd_logs.get(self.log_cursor).cloned() else { return; };
@@ -258,10 +243,10 @@ Erreur :
             let err_esc = l.error_output.replace(char::from(92), "\\").replace(nl, "\n").replace(tab, "\t");
             out.push_str(&format!("{}{tab}{}{tab}{}{tab}{}{nl}", l.id, st, prev, err_esc));
         }
-        let _ = fs::write(clipboard::cache_dir().join(format!("cmd_logs_{}.tsv", self.project_bin_name())), out);
+        let _ = fs::write(clipboard::ram_dir().join(format!("sourcerer_cmd_logs_{}.tsv", self.project_bin_name())), out);
     }
     pub(super) fn load_persisted_logs(proj: &str) -> Vec<CmdLog> {
-        let Ok(raw) = fs::read_to_string(clipboard::cache_dir().join(format!("cmd_logs_{proj}.tsv"))) else { return Vec::new(); };
+        let Ok(raw) = fs::read_to_string(clipboard::ram_dir().join(format!("sourcerer_cmd_logs_{proj}.tsv"))) else { return Vec::new(); };
         raw.lines().filter_map(|line| {
             let mut p = line.splitn(4, char::from(9));
             let id = p.next()?.parse().ok()?; let st = p.next()?; let preview = p.next()?.to_string();

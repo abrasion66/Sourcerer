@@ -220,6 +220,11 @@ help: consider changing this to be mutable"#;
         assert!(fixed.contains(r#"\\\"hi\\\""#) && !notes.is_empty());
     }
     #[test]
+    fn test_escaped_quote_left_alone() {
+        let cmd = format!("python3 -c 'x = {q}a{b}{q}b{q}'", q = char::from(34), b = char::from(92));
+        assert_eq!(fix_command(&cmd).unwrap().0, cmd);
+    }
+    #[test]
     fn test_quad_quote_not_treated_as_docstring() {
         let cmd = "python3 -c 'x = [(\"\", \"a\")]'";
         let (fixed, notes) = fix_command(cmd).unwrap();

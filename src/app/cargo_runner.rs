@@ -38,7 +38,9 @@ impl App {
         self.cargo_output = None;
         self.cargo_running = None;
         self.cargo_rx = None;
-        match Self::spawn_fish_bg("cargo run", &self.root_dir) {
+        let exe = self.root_dir.join("target/debug").join(&bin);
+        let run_cmd = if exe.is_file() { exe.display().to_string() } else { "cargo run".into() };
+        match Self::spawn_fish_bg(&run_cmd, &self.root_dir) {
             Ok(_) => self.status_message = format!("▶ Exécution lancée : {bin}"),
             Err(e) => self.status_message = format!("✗ Erreur lancement {bin} : {e}"),
         }
@@ -46,6 +48,7 @@ impl App {
     pub fn launch_custom_cargo(&mut self, mut full_cmd: String) {
         let mut self_after = false;
         if full_cmd.starts_with("cargo run") && self.project_bin_name() == "sourcerer" { self_after = true; full_cmd = full_cmd.replacen("cargo run", "cargo build", 1); }
+        if full_cmd.starts_with("cargo run") && self.project_bin_name() != "sourcerer" { self.execute_built_binary(false); return; }
         self.spawn_cargo_process(full_cmd, self_after);
     }
     pub fn run_selected_cargo(&mut self) { let v = match self.cargo_verbose[self.cargo_cursor.min(3)] { 1 => " -v", 2 => " -vv", _ => "" }; self.spawn_cargo_process(format!("{}{v} --color never", Self::cargo_commands()[self.cargo_cursor]), false); }
@@ -98,7 +101,7 @@ impl App {
     pub fn copy_cargo_output(&mut self) {
         if let Some((ref cmd, _, ref out)) = self.cargo_output {
             let nl = char::from(10);
-            self.copy(crate::clipboard::Dest::Both, &format!("Retour de `{cmd}` dans Sourcerer :{nl}{nl}```{nl}{out}{nl}```"), Some(format!("Sortie de {cmd} copiée")));
+            self.copy(crate::clipboard::Dest::Both, &format!("Retour de `{cmd}` dans Sourcerer :{nl}{nl}```{nl}{out}{nl}```"), Some(format!("Sortie de {cmd} copiée"))); self.splash_info.rainbow("copié, Ctrl+V dans le chat");
         }
     }
 }

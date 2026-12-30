@@ -1,4 +1,4 @@
-use crate::clipboard::cache_dir;
+use crate::clipboard::ram_dir;
 use std::fs;
 use std::path::Path;
 
@@ -17,14 +17,14 @@ pub fn count_rust_stats(dir: &Path) -> (usize, usize) {
 }
 
 pub fn save_build_stat(project: &str, secs: f64, total_lines: usize, total_units: usize, link_secs: f64) {
-    let path = cache_dir().join("build_stats.log");
+    let path = ram_dir().join("sourcerer_build_stats.log");
     let mut rows: Vec<String> = fs::read_to_string(&path).unwrap_or_default().lines().filter(|l| !l.starts_with(&format!("{project}="))).map(String::from).collect();
     rows.push(format!("{project}={secs:.4}:{total_lines}:{total_units}:{link_secs:.4}"));
     let _ = fs::write(path, rows.join("\n"));
 }
 
 pub fn load_build_stat(project: &str) -> Option<(f64, usize, usize, f64)> {
-    let raw = fs::read_to_string(cache_dir().join("build_stats.log")).ok()?;
+    let raw = fs::read_to_string(ram_dir().join("sourcerer_build_stats.log")).ok()?;
     let val = raw.lines().find_map(|l| l.strip_prefix(&format!("{project}=")))?;
     let mut p = val.split(':');
     Some((p.next()?.parse().ok()?, p.next()?.parse().ok()?, p.next().and_then(|v| v.parse().ok()).unwrap_or(0), p.next().and_then(|v| v.parse().ok()).unwrap_or(0.0)))

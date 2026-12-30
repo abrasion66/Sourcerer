@@ -242,7 +242,7 @@ fn key_log(app: &mut App, k: KeyEvent) -> bool {
             KeyCode::PageUp => App::nav_expandable(&mut app.log_cursor, app.log_expanded, &mut app.log_scroll, len, -12),
             KeyCode::PageDown => App::nav_expandable(&mut app.log_cursor, app.log_expanded, &mut app.log_scroll, len, 12),
             KeyCode::Right => app.toggle_log_expand(Some(true)), KeyCode::Left => app.toggle_log_expand(Some(false)), KeyCode::Enter | KeyCode::Char(' ') => app.toggle_log_expand(None),
-            KeyCode::Char('a' | 'A') => app.autofix_selected_log(), KeyCode::Char('r' | 'R') => app.replay_selected_log(), KeyCode::Char('f' | 'F') => app.force_replay_selected_log(), KeyCode::Char('z' | 'Z') => app.revert_selected_log(),
+            KeyCode::Char('a' | 'A') => app.autofix_selected_log(), KeyCode::Char('r' | 'R') => app.replay_selected_log(), KeyCode::Char('f' | 'F') => app.force_replay_selected_log(),
             KeyCode::Char('c' | 'C') => app.copy_selected_log_error(),
             KeyCode::Delete | KeyCode::Char('d' | 'D') => { app.delete_selected_log(); app.log_expanded = None; app.log_scroll = 0; } _ => {}
         }
@@ -275,6 +275,7 @@ fn key_cargo(app: &mut App, k: KeyEvent) -> bool {
                 KeyCode::Char('r' | 'R') if app.cargo_running.is_none() => { if let Some((c, _, _)) = app.cargo_output.clone() { app.launch_custom_cargo(c); } }
                 KeyCode::Char('p' | 'P') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c == "git commit").unwrap_or(false) => { app.cargo_output = None; app.modal = None; app.run_git_preset(crate::git::GitTab::Push); }
                 KeyCode::Char('p' | 'P') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => app.execute_built_binary(true),
+                KeyCode::Char('m' | 'M') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.contains("push")).unwrap_or(false) => { app.cargo_output = None; app.open_makepkg_modal(); }
                 KeyCode::Char('b' | 'B') if ok && !app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => { app.cargo_cursor = 2; app.run_selected_cargo(); } _ => {}
             }
         } else {

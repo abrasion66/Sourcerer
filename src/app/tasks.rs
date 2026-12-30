@@ -62,7 +62,6 @@ impl App {
             out.push_str(&format!("{:02}. {}
 ", i + 1, m));
         }
-        let _ = std::fs::write(self.commit_txt_path(), &out);
         let shm = clipboard::ram_dir().join("commit.txt");
         match std::fs::write(&shm, &out) {
             Ok(_) => {

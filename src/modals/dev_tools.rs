@@ -63,16 +63,15 @@ pub fn render_log_popup(frame: &mut Frame, app: &App) {
         let arrow = if app.log_expanded == Some(idx) { "▾" } else { "▸" };
         let (tag, tag_st) = if log.duplicate { ("[DOUBLON] ", Theme::info()) } else if log.restored { ("[RESTAURÉ]", Theme::restored()) }
             else if !log.ok { ("[ERREUR] ", Theme::err()) } else if log.sanitized { ("[CORRIGÉ]", Theme::warn()) } else { ("[OK]     ", Theme::ok()) };
-        let rev_badge = if log.ok && crate::reverse::classify(&log.error_output) == crate::reverse::CmdKind::ReversibleEdit { "↩ " } else { "  " };
+        let rev_badge = "  ";
         let gem = if app.unseen_logs.contains(&log.id) { "◆ " } else { "  " };
         let head = format!("  {arrow} #{:03} {rev_badge}{tag} {gem}", log.id);
         let avail = w.saturating_sub(head.chars().count() + 3).max(16);
-        let mut p_st = if sel { row_bg } else { white };
-        if log.reverted { p_st = p_st.add_modifier(Modifier::CROSSED_OUT); }
+        let p_st = if sel { row_bg } else { white };
         let details = log.error_output.lines().filter(|l| !l.trim_start().starts_with("Fresh ")).map(String::from).collect();
         (Span::styled(head, if sel { row_bg } else { tag_st }), Span::styled(log.preview.chars().take(avail).collect::<String>(), p_st), details)
     }).collect();
-    let title = " Journal — [A] Autofix | [R] Relancer | [F] Forcer | [Z] Inverser | [c] Copier | [d] Effacer ";
+    let title = " Journal — [A] Autofix | [R] Relancer | [F] Forcer | [c] Copier | [d] Effacer ";
     render_expandable_list(frame, title, entries, (app.log_cursor, app.log_expanded, app.log_scroll), "  Aucune commande exécutée.", match app.cmd_logs.first() {
         Some(l) if app.unseen_logs.contains(&l.id) => if l.duplicate { Theme::info() } else if l.restored { Theme::restored() } else if !l.ok { Theme::err() } else if l.sanitized { Theme::warn() } else { Theme::ok() },
         _ => Theme::border_active(),
@@ -84,6 +83,7 @@ pub fn cargo_bottom_buttons(cmd: &str, ok: bool, can_fix: bool) -> Vec<(char, &s
     if ok {
         if cmd.starts_with("cargo build") { out.extend([('r', " [R] Run "), ('p', " [P] Pkill & Run ")]); }
         else if cmd == "git commit" { out.push(('g', " [P] Push GitHub ")); }
+        else if cmd.contains("push") { out.push(('m', " [M] Makepkg install ")); }
         else { out.push(('u', " [B] Cargo Build ")); }
     } else {
         out.push(('r', " [R] Relancer "));

@@ -77,7 +77,7 @@ fn run_wl_copy(args: &[&str], data: &[u8]) {
         std::thread::spawn(move || { let _ = child.wait(); });
     }
 }
-pub fn clear() { LAST_SELF_HASH.store(hash_str(""), Ordering::Relaxed); run_wl_copy(&["--clear"], b""); run_wl_copy(&["--primary", "--clear"], b""); }
+pub fn clear() { LAST_SELF_HASH.store(hash_str(""), Ordering::Relaxed); run_wl_copy(&[], b""); run_wl_copy(&["--primary"], b""); }
 pub enum Dest { Primary, Both }
 pub fn write(dest: Dest, text: &str) {
     LAST_SELF_HASH.store(hash_str(text), Ordering::Relaxed);

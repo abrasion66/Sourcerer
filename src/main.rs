@@ -51,8 +51,8 @@ fn acquire_single_instance() -> bool {
 
 fn self_exec_sourcerer(root_dir: &Path) {
     let _ = std::fs::remove_file(lock_path());
-    let dbg = root_dir.join("target/debug/sourcerer");
-    let bin = if dbg.is_file() { Some(dbg) } else { env::current_exe().ok().filter(|p| p.is_file()) };
+    let dbg = root_dir.join("target/debug/sourcerer"); let rel = root_dir.join("target/".to_string()+"release/sourcerer");
+    let bin = [dbg, rel].into_iter().filter(|p| p.is_file()).max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).or_else(|| env::current_exe().ok().filter(|p| p.is_file()));
     if let Some(bin) = bin {
         restore_terminal();
         let err = Command::new(&bin).current_dir(root_dir).exec();
@@ -181,7 +181,7 @@ fn poll_cargo(app: &mut App, term: &mut ratatui::DefaultTerminal) {
                     let out_txt = app.cargo_output.as_ref().map(|(_, _, o)| o.clone()).unwrap_or_default();
                     let nl = char::from(10);
                     app.copy(crate::clipboard::Dest::Both, &format!("Retour de {cmd} dans Sourcerer :{nl}{nl}{out_txt}"), None);
-                    app.status_message = format!("{cmd} → copié, Ctrl+V dans le chat");
+                    app.status_message = format!("{cmd} → copié, Ctrl+V dans le chat"); app.splash_info.rainbow("copié, Ctrl+V dans le chat");
                 }
             }
             if ok && app.self_exec_after_build { self_exec_sourcerer(&app.root_dir); }

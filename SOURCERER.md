@@ -1,11 +1,11 @@
 # Directives IA & Protocole de Balises — Sourcerer
 
-Ce document définit le contrat strict entre l'Assistant IA et **Sourcerer**. Sourcerer surveille en continu le presse-papiers (`CLIPBOARD` et `PRIMARY`)� et interprète automatiquement les blocs encadrés par des balises spécifiques.
+Ce document définit le contrat strict entre l'Assistant IA et **Sourcerer**. Sourcerer surveille en continu le presse-papiers (`CLIPBOARD` et `PRIMARY`)— et interprète automatiquement les blocs encadrés par des balises spécifiques.
 
 ---
 
 ## 1. Architecture & Conventions du Code (Contexte Projet)
-* **Paradigme** : Application TUI en Rust (`ratatui` + `crosterm`) suivant l'architecture **MVU / TEA*** (`App` état, `input/` mise à jour, `ui.rs` & `modals/` rendu pur).
+* **Paradigme** : Application TUI en Rust (`ratatui` + `crossterm`) suivant l'architecture **MVU / TEA** (`App` état, `input/` mise à jour, `ui.rs` & `modals/` rendu pur).
 * **Zéro blocage UI**: Toute opération longue (I/O disque, réseau, commandes `fish` ou `git`) s'exécute dans un `std::thread::spawn` avec communication par `std::sync::mpsc::channel`.
 * **Rendu pur** : Zéro accès disque (`fs::*`) ni sous-processus dans les fonctions `render_*`.
 * **Gestion des erreurs** : **Zéro `.unwrap()` ou `.expect()`** dans le code applicatif (autorisés uniquement dans `#{cfg(test)}`).
@@ -37,8 +37,14 @@ BIP FORCE # <Titre du découpage ou refactoring massif>
 ```
 * À utiliser **uniquement** lors d'un découpage volontaire d'un gros fichier en plusieurs sous-modules ou d'une refonte réduisant drastiquement la taille d'un fichier.
 
-### C. Bloc de tâche / message de commit : `TODO: ... # BIP`
-Utilise pour proposer un message de commit prêt à être intégré dans la Todo List (`F5`) puis transfré vers Git (`Alt+G`) :
+### C. Bloc de retour : `BIP RETOUR # ... # BIP`
+La commande produit le retour voulu (diff, sortie, journal), Sourcerer copie le journal complet (1er + 2e presse-papiers), splash arc-en-ciel assis jusqu'au clic.
+* Un seul bloc regroupé quand le résultat est indispensable, demande de Ctrl+V avec pastille verte uniquement dans ce cas.
+* Patchs BIP sans demande de retour : sur erreur, seule la partie après Erreur : est copiée automatiquement, le splash rouge invite au Ctrl+V.
+
+### D. Bloc de tâche
+ / message de commit : `TODO: ... # BIP`
+Utilise pour proposer un message de commit prêt à être intégré dans la Todo List (`F5`) puis transféré vers Git (`Alt+G`) :
 
 ```text
 TODO: <Type>: <Description claire du changement> # BIP
@@ -51,7 +57,7 @@ TODO: <Type>: <Description claire du changement> # BIP
 ## 3. Règles Critiques d'Exécution sous `fish` & `python3`
 Sourcerer exécute les commandes via `fish -c "<commande>"`. Les règles suivantes évitent les erreurs de syntaxe et les corruptions de fichiers:
 
-1. **Atomicité (< 1 350 caractères)** :
+1. **Atomicité (< 3 500 caractères / 50 lignes)** :
     * Garder chaque bloc `BIP #` court et ciblé sur **un seul fichier ou une seule modification logique**.
     * Si plusieurs fichiers doivent être modifiés, générer **plusieurs blocs `BIP #` séparés**.
 2. **Interdiction des Heredocs (`<<`) ** :
@@ -64,7 +70,7 @@ Sourcerer exécute les commandes via `fish -c "<commande>"`. Les règles suivant
     * **Correct** : `t = open(p).read(); open(p, "w").write(t.replace(...))`
     * **Interdit** : `open(p, "w").write(open(p).read().replace(...))` (efface le fichier avant lecture).
 5. **Échappement sûr des caractères speciaux dans `python3 -c '...'`** :
-    * Ne jamais écrire de sauts de ligne littéraux ou d'antislashs bruts dans les chaínes Python inline ; utiliser **chr(10)** pour `\n`, **chr(9)** pour `\t`, **chr(34)** pour `"` et **chr(92)** pour `\``.
+    * Ne jamais écrire de sauts de ligne littéraux ou d'antislashs bruts dans les chaînes Python inline ; utiliser **chr(10)** pour `\n`, **chr(9)** pour `\t`, **chr(34)** pour `"` et **chr(92)** pour `\``.
     * Éviter les apostrophes `'` à l'intérieur d'un bloc `python3 -c '...'` (ou utiliser `chr(39)`).
     * Toujours vérifier l'existence de la cible avant un `.replace()` (`assert "ancien" in t`) afin que la commande échoue proprement si la correspondance est introuvable.
 6. **Séparation stricte des commandes Cargo** :
@@ -83,7 +89,7 @@ BIP # Ajout du helper de validation dans src/app/tasks.rs
 python3 -c 'p = "src/app/tasks.rs"; t = open(p).read(); assert "impl App {" in t; t = t.replace("impl App {", "impl App {" + chr(10) + "    pub fn is_valid(&self) -> bool { !self.todo_items.is_empty() }", 1); open(p, "w").write(t)' # BIP
 ```
 
-**Etape 2 — Vérification Cargo (bloc séparé) :**
+**Étape 2 — Vérification Cargo (bloc séparé) :**
 
 ```text
 BIP # Vérification compilation et clippy
@@ -101,7 +107,9 @@ TODO: feat(tasks): ajout de la validation de liste todo # BIP
 ## 5. Protocole d'Audit (¨ Check »)
 Lorsque l'utilisateur demande un **check** ou un audit du projet, vérifier systématiquement :
 
-1. **Compilation & Linter** : 0 erreur et 0 avertissement `cargo clippy --tests`, absence totale de `.unwrap()` / `.inspect()` hors tests.
-2. **Geométrie Souris & UI** : Synchronisation exacte entre les zones de clic (`src/input/mouse.rs`) et les rectangles de rendu (`src/modals/`), bornage des `scroll` à `total.saturating_sub(hauteur_visible)`.
+1. **Compilation & Linter** : 0 erreur et 0 avertissement `cargo clippy --tests`, absence totale de `.unwrap()` / `.expect()` hors tests.
+2. **Géométrie Souris & UI** : Synchronisation exacte entre les zones de clic (`src/input/mouse.rs`) et les rectangles de rendu (`src/modals/`), bornage des `scroll` à `total.saturating_sub(hauteur_visible)`.
 3. **Sécurité & Actions critiques** : Maintien de `2.0s` actif sur les actions destructives (`Restaurer archive`, `git commit`, `git push`) et échappement des chemins passés à `fish` / `python3`.
 4. **Dictionnaire `autofix.rs`** : Si une nouvelle erreur récurrente (`fish`, `python3`, `cargo`) apparaît, ajouter une règle de réparation automatique et son test unitaire dans `src/autofix.rs`.
+- Tout ce qui n'a pas besoin d'être persistant après l'arrêt du programme reste en mémoire/RAM, jamais sur disque.
+- Retour voulu : un seul BIP RETOUR regroupé si indispensable, Ctrl+V pastille verte uniquement dans ce cas.

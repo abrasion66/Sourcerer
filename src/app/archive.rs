@@ -152,7 +152,7 @@ impl App {
         }
     }
     pub fn toggle_all_export(&mut self) {
-        let all: Vec<PathBuf> = self.nodes.iter().filter(|n| !n.is_dir).map(|n| n.path.clone()).collect();
+        let all: Vec<PathBuf> = self.nodes.iter().filter(|n| !n.is_dir && n.path.file_name().is_none_or(|f| f != "Cargo.lock")).map(|n| n.path.clone()).collect();
         if self.checked_files.len() == all.len() { self.checked_files.clear(); } else { self.checked_files = all.into_iter().collect(); }
     }
     pub fn export_move(&mut self, delta: isize, extend: bool) {
