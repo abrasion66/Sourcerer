@@ -82,7 +82,7 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     } else if let Some(m_idx) = app.menu_open {
         let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
         if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; } }
-    } else if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(tw.saturating_sub(4)), 10u16.min(th.saturating_sub(2))); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
+    } else if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(tw.saturating_sub(4)), 12u16.min(th.saturating_sub(2))); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
     } else if app.modal == Some(crate::app::Modal::Cargo) && app.cargo_output.is_none() {
         let mw = 56u16.min(tw.saturating_sub(4)); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(12u16.min(th.saturating_sub(2)))) / 2);
         if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; }
@@ -194,7 +194,7 @@ fn click_confirm_delete(app: &mut App, _col: u16, _row: u16, _w: u16, _h: u16) -
 }
 
 fn click_makepkg(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(w.saturating_sub(4)), 10u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { let idx = (row - (y0 + 2)) as usize; app.makepkg_modal = None; if idx == 3 { app.install_desktop_only(); } else { app.run_makepkg_install(idx); } } else if !in_box(col, row, (x0, y0, mw, mh)) { app.makepkg_modal = None; } return true; }
+    if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { let idx = (row - (y0 + 2)) as usize; app.makepkg_modal = None; if idx == 5 { app.install_desktop_only(); } else { app.run_makepkg_install(idx); } } else if !in_box(col, row, (x0, y0, mw, mh)) { app.makepkg_modal = None; } return true; }
     false
 }
 

@@ -14,7 +14,7 @@ impl App {
         let mut chs = bin.chars();
         let title_bin = match chs.next() { Some(c) => c.to_uppercase().collect::<String>() + chs.as_str(), None => bin.clone() };
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
-        let (png, svg) = (self.root_dir.join(format!("{bin}.png")), self.root_dir.join(format!("{bin}.svg")));
+        let (png, svg) = (self.root_dir.join(format!("assets/{bin}.png")), self.root_dir.join(format!("assets/{bin}.svg")));
         let icon_name = if png.is_file() {
             let dst = home.join(format!(".local/share/icons/hicolor/256x256/apps/{bin}.png"));
             if let Some(par) = dst.parent() { let _ = fs::create_dir_all(par); }
@@ -33,6 +33,7 @@ Comment={desc}
 Exec={bin}
 Icon={icon_name}
 Terminal=false
+StartupWMClass={bin}
 Categories=Development;Utility;
 ");
         match fs::write(apps.join(format!("{bin}.desktop")), content) {
@@ -53,18 +54,20 @@ Categories=Development;Utility;
                 if let Some(d) = tr.strip_prefix("description").and_then(|r| r.trim().strip_prefix('=')) { let c = d.trim().trim_matches('"'); if !c.is_empty() { desc = c.to_string(); } }
             }
         }
-        let (lbl, c_f, r_f) = match profile { 1 => ("v3", "-march=x86-64-v3 -mtune=generic", "x86-64-v3"), 2 => ("native", "-march=native", "native"), _ => ("generic", "-march=x86-64 -mtune=generic", "x86-64") };
+        let (lbl, c_f, r_f, x_f, r_x) = match profile { 1 => ("v3", "-march=x86-64-v3 -mtune=generic -O2", "x86-64-v3", "", ""), 2 => ("native", "-march=native -O2", "native", "", ""), 3 => ("SUPER", "-march=native -O3", "native", " --config profile.release.lto=true --config profile.release.codegen-units=1 --config profile.release.strip=true", ""), 4 => ("BOLT", "-march=native -O3", "native", " --config profile.release.lto=true --config profile.release.codegen-units=1 --config profile.release.strip=false", " -C link-arg=-Wl,--emit-relocs"), _ => ("generic", "-march=x86-64 -mtune=generic -O2", "x86-64", "", "") };
         let rdir = self.root_dir.display().to_string().replace('"', r#"\""#);
         let sdesc = format!("{} [{lbl}]", desc.replace('"', r#"\""#));
         let base = crate::clipboard::ram_dir().join(format!("makepkg_{bin}")).display().to_string();
         let tgt = format!("{base}/target");
+        let bolt = if profile == 4 { format!("  llvm-bolt {tgt}/release/{bin} -o {tgt}/release/{bin}.bolt -split-functions -split-all-cold -split-eh -dyno-stats\n") } else { String::new() };
+        let bin_src = if profile == 4 { format!("{tgt}/release/{bin}.bolt") } else { format!("{tgt}/release/{bin}") };
         let mut chs = bin.chars();
         let title_bin = match chs.next() { Some(c) => c.to_uppercase().collect::<String>() + chs.as_str(), None => bin.clone() };
-        let (has_png, has_svg) = (self.root_dir.join(format!("{bin}.png")).is_file(), self.root_dir.join(format!("{bin}.svg")).is_file());
+        let (has_png, has_svg) = (self.root_dir.join(format!("assets/{bin}.png")).is_file(), self.root_dir.join(format!("assets/{bin}.svg")).is_file());
         let icon_name = if has_png || has_svg { bin.clone() } else { "utilities-terminal".to_string() };
-        let icon_inst = if has_png { format!("  install -Dm644 \"{rdir}/{bin}.png\" \"$pkgdir/usr/share/icons/hicolor/256x256/apps/{bin}.png\"
+        let icon_inst = if has_png { format!("  install -Dm644 \"{rdir}/assets/{bin}.png\" \"$pkgdir/usr/share/icons/hicolor/256x256/apps/{bin}.png\"
 ") }
-            else if has_svg { format!("  install -Dm644 \"{rdir}/{bin}.svg\" \"$pkgdir/usr/share/icons/hicolor/scalable/apps/{bin}.svg\"
+            else if has_svg { format!("  install -Dm644 \"{rdir}/assets/{bin}.svg\" \"$pkgdir/usr/share/icons/hicolor/scalable/apps/{bin}.svg\"
 ") }
             else { String::new() };
         let pkgb = format!("pkgname={bin}
@@ -75,17 +78,17 @@ arch=('x86_64' 'aarch64')
 license=('MIT')
 makedepends=('cargo')
 build() {{
-  export CFLAGS=\"{c_f} -O2 -pipe -fno-plt\"
+  export CFLAGS=\"{c_f} -pipe -fno-plt\"
   export CXXFLAGS=\"$CFLAGS\"
-  export RUSTFLAGS=\"-C target-cpu={r_f}\"
+  export RUSTFLAGS=\"-C target-cpu={r_f}{r_x}\"
   export CARGO_TARGET_DIR=\"{tgt}\"
   cd \"{rdir}\"
-  cargo build --release --locked
+  cargo build --release --locked{x_f}
 }}
 package() {{
-  install -Dm755 \"{tgt}/release/{bin}\" \"$pkgdir/usr/bin/{bin}\"
+{bolt}  install -Dm755 \"{bin_src}\" \"$pkgdir/usr/bin/{bin}\"
 {icon_inst}  install -dm755 \"$pkgdir/usr/share/applications\"
-  printf '%s\n' \"[Desktop Entry]\" \"Version=1.0\" \"Type=Application\" \"Name={title_bin}\" \"Comment={sdesc}\" \"Exec={bin}\" \"Icon={icon_name}\" \"Terminal=false\" \"Categories=Development;Utility;\" > \"$pkgdir/usr/share/applications/{bin}.desktop\"
+  printf '%s\n' \"[Desktop Entry]\" \"Version=1.0\" \"Type=Application\" \"Name={title_bin}\" \"Comment={sdesc}\" \"Exec={bin}\" \"Icon={icon_name}\" \"Terminal=false\" \"StartupWMClass={bin}\" \"Categories=Development;Utility;\" > \"$pkgdir/usr/share/applications/{bin}.desktop\"
 }}
 ");
         let shm_pkg = format!("{base}/PKGBUILD");

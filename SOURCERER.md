@@ -49,7 +49,8 @@ Utilise pour proposer un message de commit prêt à être intégré dans la Todo
 ```text
 TODO: <Type>: <Description claire du changement> # BIP
 ```
-* **Contrainte stricte** : Ce bloc doit tenir sur **une seule ligne** (aucun saut de ligne entre `TODO:` et `# BIPb).
+* **Contrainte stricte** : Ce bloc doit tenir sur **une seule ligne** (aucun saut de ligne entre `TODO:` et `# BIP).
+* **Jamais** de bloc multiligne TODO ... # TODO : toujours la ligne unique, sinon rien ne part dans la Todo List.
 * **Flux automatisé** : Dès la copie, Sourcerer l'ajoute en tête de la Todo List (`F5`). Appuyer sur `Entrée` dans `F5` archive automatiquement le projet (`_TODO`) et prépare le commit dans l'onglet Push/Commit.
 
 ---

@@ -66,7 +66,9 @@ fn ensure_terminal() {
     let Ok(exe) = env::current_exe() else { return; };
     let args: Vec<String> = env::args().skip(1).collect();
     let exe_s = exe.display().to_string();
-    let terms: &[(&str, &[&str])] = &[("foot", &[]), ("kitty", &[]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("ghostty", &["-e"]), ("ptyxis", &["--"]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("xterm", &["-e"])];
+    let env_term = env::var("TERMINAL").unwrap_or_default();
+    if !env_term.is_empty() && Command::new(&env_term).arg(&exe_s).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() { std::process::exit(0); }
+    let terms: &[(&str, &[&str])] = &[("foot", &[]), ("kitty", &["--class", "sourcerer"]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("ghostty", &["-e"]), ("ptyxis", &["--"]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("xterm", &["-e"])];
     for (term, pre) in terms {
         let mut cmd_args: Vec<&str> = pre.to_vec();
         cmd_args.push(&exe_s);

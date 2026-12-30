@@ -4,6 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-arboard = { version = "3.4", features = ["wayland-data-control"] }
+arboard = { version = "3.4", default-features = false, features = ["wayland-data-control"] }
 crossterm = "0.29.0"
 ratatui = "0.30.2"

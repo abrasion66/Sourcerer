@@ -30,7 +30,7 @@ fn key_startup(app: &mut App, k: KeyEvent) -> bool {
 }
 
 fn key_makepkg(app: &mut App, k: KeyEvent) -> bool {
-    if let Some(c) = app.makepkg_modal { match k.code { KeyCode::Esc | KeyCode::Char('q'|'Q') => app.makepkg_modal = None, KeyCode::Up => app.makepkg_modal = Some(cycle(c, 4, -1)), KeyCode::Down => app.makepkg_modal = Some(cycle(c, 4, 1)), KeyCode::Char('1') => { app.makepkg_modal = None; app.run_makepkg_install(0); } KeyCode::Char('2') => { app.makepkg_modal = None; app.run_makepkg_install(1); } KeyCode::Char('3') => { app.makepkg_modal = None; app.run_makepkg_install(2); } KeyCode::Char('4') => { app.makepkg_modal = None; app.install_desktop_only(); } KeyCode::Enter => { app.makepkg_modal = None; if c == 3 { app.install_desktop_only(); } else { app.run_makepkg_install(c); } } _ => {} } return true; }
+    if let Some(c) = app.makepkg_modal { match k.code { KeyCode::Esc | KeyCode::Char('q'|'Q') => app.makepkg_modal = None, KeyCode::Up => app.makepkg_modal = Some(cycle(c, 6, -1)), KeyCode::Down => app.makepkg_modal = Some(cycle(c, 6, 1)), KeyCode::Char('1') => { app.makepkg_modal = None; app.run_makepkg_install(0); } KeyCode::Char('2') => { app.makepkg_modal = None; app.run_makepkg_install(1); } KeyCode::Char('3') => { app.makepkg_modal = None; app.run_makepkg_install(2); } KeyCode::Char('4') => { app.makepkg_modal = None; app.run_makepkg_install(3); } KeyCode::Char('5') => { app.makepkg_modal = None; app.run_makepkg_install(4); } KeyCode::Char('6') => { app.makepkg_modal = None; app.install_desktop_only(); } KeyCode::Enter => { app.makepkg_modal = None; if c == 5 { app.install_desktop_only(); } else { app.run_makepkg_install(c); } } _ => {} } return true; }
     false
 }
 
