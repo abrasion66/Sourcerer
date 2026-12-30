@@ -4,6 +4,14 @@ Ce document définit le contrat strict entre l'Assistant IA et **Sourcerer**. So
 
 ---
 
+## 0. Principe fondateur
+
+Sourcerer gère les chats d'IA pour l'aide à la programmation. Le Ctrl+V de l'utilisateur est le seul canal de retour vers l'IA : il doit être le plus précis possible.
+
+- Avant de patcher un fichier déjà modifié, l'IA demande l'état réel du source local par BIP RETOUR regroupé : `git diff` du fichier visé plus les lignes de contexte utiles.
+- La méthode diff montre l'endroit exact du source local qui pose problème, au lieu de laisser l'IA deviner depuis un ancien export.
+- Un retour précis vaut mieux qu'un patch rapide : deviner coûte plus de tours que vérifier.
+
 ## 1. Architecture & Conventions du Code (Contexte Projet)
 * **Paradigme** : Application TUI en Rust (`ratatui` + `crossterm`) suivant l'architecture **MVU / TEA** (`App` état, `input/` mise à jour, `ui.rs` & `modals/` rendu pur).
 * **Zéro blocage UI**: Toute opération longue (I/O disque, réseau, commandes `fish` ou `git`) s'exécute dans un `std::thread::spawn` avec communication par `std::sync::mpsc::channel`.
@@ -39,8 +47,8 @@ BIP FORCE # <Titre du découpage ou refactoring massif>
 
 ### C. Bloc de retour : `BIP RETOUR # ... # BIP`
 La commande produit le retour voulu (diff, sortie, journal), Sourcerer copie le journal complet (1er + 2e presse-papiers), splash arc-en-ciel assis jusqu'au clic.
-* Un seul bloc regroupé quand le résultat est indispensable, demande de Ctrl+V avec pastille verte uniquement dans ce cas.
 * Patchs BIP sans demande de retour : sur erreur, seule la partie après Erreur : est copiée automatiquement, le splash rouge invite au Ctrl+V.
+* Le journal copié est différencié en Titre / Commande / Sortie / Erreur : selon l'erreur, l'IA demande uniquement la partie qui l'intéresse (ex. Erreur seule, ou Titre + Erreur), jamais tout le journal par défaut.
 
 ### D. Bloc de tâche
  / message de commit : `TODO: ... # BIP`
@@ -113,4 +121,3 @@ Lorsque l'utilisateur demande un **check** ou un audit du projet, vérifier syst
 3. **Sécurité & Actions critiques** : Maintien de `2.0s` actif sur les actions destructives (`Restaurer archive`, `git commit`, `git push`) et échappement des chemins passés à `fish` / `python3`.
 4. **Dictionnaire `autofix.rs`** : Si une nouvelle erreur récurrente (`fish`, `python3`, `cargo`) apparaît, ajouter une règle de réparation automatique et son test unitaire dans `src/autofix.rs`.
 - Tout ce qui n'a pas besoin d'être persistant après l'arrêt du programme reste en mémoire/RAM, jamais sur disque.
-- Retour voulu : un seul BIP RETOUR regroupé si indispensable, Ctrl+V pastille verte uniquement dans ce cas.

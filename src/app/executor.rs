@@ -44,7 +44,7 @@ impl App {
     }
     fn format_log_title(&self, cmd: &str) -> (String, String) {
         let tr_cmd = cmd.strip_prefix("cls;").unwrap_or(cmd).trim();
-        let (raw_title, raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR #")).or_else(|| tr_cmd.strip_prefix("BIP #")) {
+        let (raw_title, raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR ERREUR #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR SORTIE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR COMMANDE #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR DIFF #").or_else(|| tr_cmd.strip_prefix("BIP RETOUR #")))))).or_else(|| tr_cmd.strip_prefix("BIP #")) {
             if let Some((ttl, code)) = rest.split_once(char::from(10)) { (Some(ttl.trim()), code.trim()) }
             else { (None, cmd.trim()) }
         } else { (None, tr_cmd) };
@@ -66,7 +66,7 @@ impl App {
             (false, None) => file_lbl,
             (true, None) => raw_clean.trim_end_matches("# BIP").split_whitespace().collect::<Vec<_>>().join(" "),
         };
-        (label.chars().take(240).collect(), raw_clean.to_string())
+        (label.chars().take(240).collect(), raw_clean.trim_end_matches("# BIP").trim().to_string())
     }
     fn push_cmd_log(&mut self, id: usize, ok: bool, sanitized: bool, preview: String, error_output: String) { self.unseen_logs.insert(id); self.cmd_logs.insert(0, CmdLog { id, ok, sanitized, restored: false, reverted: false, duplicate: false, preview, error_output }); if self.cmd_logs.len() > 50 { self.cmd_logs.truncate(50); } }
     fn mark_modified_in(&mut self, text: &str, state: u8) { for n in &self.nodes { if !n.is_dir && text.contains(&n.name) { self.modified_files.insert(n.path.clone(), state); } } }
@@ -91,10 +91,16 @@ impl App {
         };
         
         let snap = self.snap_ram();
+        let t0 = std::time::Instant::now();
         match Command::new("fish").args(["-c", &clean]).current_dir(&self.root_dir).output() {
             Ok(out) => {
                 let filt = |b: &[u8]| String::from_utf8_lossy(b).lines().filter(|l| !l.trim_start().starts_with("Fresh ")).collect::<Vec<_>>().join(std::str::from_utf8(&[10]).unwrap_or(""));
                 let (stdout, stderr) = (filt(&out.stdout).trim().to_string(), filt(&out.stderr).trim().to_string());
+                let trunc = |s: &str| { let ls: Vec<&str> = s.lines().collect(); if ls.len() > 60 { format!("{}
+[... {} lignes coupées ...]
+{}", ls[..25].join("\n"), ls.len() - 50, ls[ls.len() - 25..].join("\n")) } else { s.to_string() } };
+                let (stdout, stderr) = (trunc(&stdout), trunc(&stderr));
+                let code = out.status.code().unwrap_or(-1); let duree = t0.elapsed().as_millis();
                 let ok = out.status.success() && !stdout.ends_with("ERREUR");
                 let sanitized = !fix_notes.is_empty(); let fix_hdr = fix_notes.join(" | "); let detail = if sanitized { format!("Titre :
 {preview}
@@ -123,8 +129,35 @@ Sortie :
 
 Erreur :
 {stderr}") };
+                let branche = Command::new("git").args(["branch", "--show-current"]).current_dir(&self.root_dir).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+                let detail = format!("{detail}
+
+Code : {code}
+Durée : {duree} ms
+Contexte : {} ({branche})", self.root_dir.display());
+                let detail = if stderr.is_empty() { detail.replace("Erreur :
+
+
+Code", "Code") } else { detail };
                 self.push_cmd_log(id, ok, sanitized, preview.clone(), detail.clone());
-                let want_return = cmd.trim_start().starts_with("BIP RETOUR #");
+                let want_return = cmd.trim_start().starts_with("BIP RETOUR");
+                let detail_copy = if cmd.trim_start().starts_with("BIP RETOUR DIFF") { let d = Command::new("git").arg("diff").current_dir(&self.root_dir).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default(); format!("Titre :
+{preview}
+
+Diff :
+{d}") } else if cmd.trim_start().starts_with("BIP RETOUR ERREUR") { let e = stderr.lines().filter(|l| { let s = l.trim_start(); s.starts_with("error") || s.starts_with("-->") || s.starts_with("|") }).collect::<Vec<_>>().join("\n"); let e = if e.is_empty() { stderr.clone() } else { e }; format!("Titre :
+{preview}
+
+Erreur :
+{e}") } else if cmd.trim_start().starts_with("BIP RETOUR SORTIE") { format!("Titre :
+{preview}
+
+Sortie :
+{stdout}") } else if cmd.trim_start().starts_with("BIP RETOUR COMMANDE") { format!("Titre :
+{preview}
+
+Commande :
+{clean}") } else { detail.clone() };
                 let bypass = std::mem::take(&mut self.force_next) || cmd.trim_start().starts_with("BIP FORCE #");
                 if let Some(f) = if bypass { None } else { self.check_ram(&snap) } { for part in f.split(", ") { self.modified_files.insert(self.root_dir.join(part), 1); } if let Some(l) = self.cmd_logs.first_mut() { l.ok = false; l.restored = true; l.error_output = format!("🛡 Bouclier RAM : {f} restauré depuis la mémoire.
 
@@ -134,7 +167,7 @@ Erreur :
                 if !changed.is_empty() { let st = if ok { 0 } else { 2 }; for p in changed { self.modified_files.insert(p, st); } }
                 if ok {
                     let is_read = is_read_cmd(&clean);
-                    if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail, None); }
+                    if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail_copy, None); }
                     let st = if is_read || want_return { format!("#{id:03} {preview} → copié, Ctrl+V dans le chat") } else { format!("#{id:03} {preview}") };
                     self.finish_log(if sanitized { 1 } else { 0 }, format!("#{id:03} {preview}"), Some(st)); if is_read || want_return { self.splash_info.rainbow("copié, Ctrl+V dans le chat"); }
                 } else { self.mark_modified_in(&clean, 2); self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); }
@@ -170,7 +203,7 @@ Erreur :
     pub fn force_replay_selected_log(&mut self) { self.force_next = true; self.replay_selected_log(); }
     pub fn replay_selected_log(&mut self) {
         let Some(entry) = self.cmd_logs.get(self.log_cursor).cloned() else { return; };
-        let cmd = crate::reverse::extract_cmd(&entry.error_output);
+        let cmd = crate::autofix::extract_cmd(&entry.error_output);
         let to_run = if cmd.is_empty() { entry.preview.clone() } else { cmd };
         let norm_h = clipboard::hash_str(&to_run.split_whitespace().collect::<Vec<_>>().join(" "));
         if self.last_replayed_norm != Some(norm_h) { self.handled_hashes.remove(&norm_h); self.last_replayed_norm = Some(norm_h); }

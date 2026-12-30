@@ -1,4 +1,4 @@
-mod app; mod package; mod autofix; mod crates_upd; mod git; mod clipboard; mod estimation; mod input; mod modals; mod reverse; mod theme; mod ui; mod splash_info;
+mod app; mod package; mod autofix; mod crates_upd; mod git; mod clipboard; mod estimation; mod input; mod modals; mod theme; mod ui; mod splash_info;
 use app::{App, CargoMsg};
 use clipboard::ClipEvent;
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
@@ -67,7 +67,8 @@ fn ensure_terminal() {
     let args: Vec<String> = env::args().skip(1).collect();
     let exe_s = exe.display().to_string();
     let env_term = env::var("TERMINAL").unwrap_or_default();
-    if !env_term.is_empty() && Command::new(&env_term).arg(&exe_s).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() { std::process::exit(0); }
+    let class_args: &[&str] = if env_term.ends_with("kitty") || env_term.ends_with("alacritty") { &["--class", "sourcerer"] } else if env_term.ends_with("foot") { &["--app-id", "sourcerer"] } else { &[] };
+    if !env_term.is_empty() && Command::new(&env_term).args(class_args).arg(&exe_s).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() { std::process::exit(0); }
     let terms: &[(&str, &[&str])] = &[("foot", &[]), ("kitty", &["--class", "sourcerer"]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("ghostty", &["-e"]), ("ptyxis", &["--"]), ("gnome-terminal", &["--"]), ("konsole", &["-e"]), ("xterm", &["-e"])];
     for (term, pre) in terms {
         let mut cmd_args: Vec<&str> = pre.to_vec();
@@ -206,7 +207,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                         let auto_ok = cargo_cmd.starts_with("cargo clippy") || cargo_cmd.starts_with("cargo test") || cargo_cmd.starts_with("cargo check");
                         if auto_ok && !app.handled_hashes.contains(&hash) {
                             app.handled_hashes.insert(hash); clipboard::save_hash(hash);
-                            app.cargo_return_pending = cmd.trim_start().starts_with("BIP RETOUR #");
+                            app.cargo_return_pending = cmd.trim_start().starts_with("BIP RETOUR");
                             app.launch_custom_cargo(cargo_cmd);
                         } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
                             app.pending_cmd = Some((hash, cmd)); app.status_message = format!("Confirmer : {cargo_cmd} ?"); play_alert_sound(app.sound_mode, false);

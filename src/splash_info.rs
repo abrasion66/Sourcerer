@@ -23,7 +23,7 @@ impl SplashInfo {
         let elapsed = self.since.map(|s| s.elapsed().as_millis() as f32).unwrap_or(0.0);
         let color = if self.rainbow { rainbow_color(elapsed / 6.0) } else { self.color };
         let w = (self.action.chars().count() as u16 + 12).clamp(26, 80).min(frame.area().width);
-        let inner = (w.saturating_sub(4)).max(1) as usize; let lines = (self.action.chars().count() + inner - 1) / inner; let h = ((lines + 4) as u16).min(frame.area().height);
+        let inner = (w.saturating_sub(4)).max(1) as usize; let lines = self.action.chars().count().div_ceil(inner); let h = ((lines + 4) as u16).min(frame.area().height);
         let (fw, fh) = (frame.area().width, frame.area().height); let x = (((fw - w) / 2) as i32 + fw as i32 * self.dx as i32 / 100).clamp(0, (fw - w) as i32) as u16; let y = (((fh - h) / 2) as i32 + fh as i32 * self.dy as i32 / 100).clamp(0, (fh - h) as i32) as u16; let area = Rect::new(x, y, w, h);
         frame.render_widget(Clear, area);
         let block = Block::default().borders(Borders::ALL).border_type(BorderType::Double).border_style(Style::default().fg(color));

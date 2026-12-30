@@ -1,3 +1,14 @@
+pub fn extract_cmd(detail: &str) -> String {
+    let sep = "\n\nSortie :";
+    for tag in ["Corrigée :", "Commande :"] {
+        if let Some((_, rest)) = detail.split_once(tag) {
+            let cmd = rest.split_once(sep).map(|(c, _)| c).unwrap_or(rest).trim();
+            if !cmd.is_empty() { return cmd.to_string(); }
+        }
+    }
+    String::new()
+}
+
 pub fn fix_command(cmd: &str) -> Result<(String, Vec<String>), String> {
     let mut out = cmd.to_string();
     let mut notes: Vec<String> = Vec::new();
@@ -79,7 +90,7 @@ fn sh_sq(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
 fn py_dq(s: &str) -> String { s.replace(char::from(92), "\\\\").replace(char::from(34), "\\\"").replace(char::from(39), "\\x27") }
 
 pub fn repair_failed_cmd(detail: &str, project_bin: &str) -> Option<(String, String)> {
-    let cmd = crate::reverse::extract_cmd(detail);
+    let cmd = extract_cmd(detail);
     if cmd.is_empty() { return None; }
     if detail.contains("Text file busy") {
         return Some((format!("pkill -9 -x {}; {cmd}", sh_sq(project_bin)), "Arrêt processus verrouillant le binaire".into()));
