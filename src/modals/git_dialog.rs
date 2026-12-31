@@ -179,6 +179,7 @@ frame.render_widget(Paragraph::new(lines).block(crate::ui::modal_block(" ⚙ Wor
             top.push(Line::from(vec![Span::styled("  Pipeline: ", Theme::line_number()), Span::styled("git add -A  →  git commit  →  git push", Theme::code_text())]));
         } else {
             top.push(Line::from(vec![Span::styled("  Commande: ", Theme::line_number()), Span::styled("git push -u origin HEAD", Theme::code_text())]));
+            top.push(Line::from(Span::styled("  Aucun message en attente : push seul, sans nouveau commit", Theme::warn())));
         }
         top.push(Line::from(""));
         top.push(Line::from(Span::styled(format!("  Commits à envoyer ({}) :", pending.len()), Theme::border_active())));

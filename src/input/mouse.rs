@@ -432,7 +432,7 @@ fn click_cargo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
                         } let bw = lbl.chars().count() as u16;
                         if col >= cx && col < cx + bw {
                             match act {
-                                'c' => app.copy_cargo_output(), 'b' => {
+                                'c' => app.copy_cargo_output(), 'g' if ok => { app.cargo_output = None; app.modal = None; app.run_git_preset(crate::git::GitTab::Push); } 'b' => {
                                     app.cargo_output = None;
                                 } 'r' if ok => app.execute_built_binary(false), 'p' if ok => app.execute_built_binary(true), 'u' if ok => {
                                     app.cargo_cursor = 2;

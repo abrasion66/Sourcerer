@@ -117,7 +117,7 @@ pub fn render_cargo_popup(frame: &mut Frame, app: &App) {
         let state = if app.cargo_running.is_some() { format!("{} En cours", SPINNER[app.tick % SPINNER.len()]) } else if ok { "OK".into() } else { "ERREUR".into() };
         let clean_cmd = cmd.replace(" --color never", "");
         let title = format!(" {clean_cmd} [{state}] ");
-        let mut block = crate::ui::modal_block(title, Theme::border_active(), false);
+        let b_sty = if app.cargo_running.is_some() { Theme::border_active() } else if ok { Theme::ok() } else { Theme::err() }; let mut block = crate::ui::modal_block(title, b_sty, false);
         if app.cargo_running.is_some() {
             let full_gauge = format!("{}• Ligne {}/{total} ", gauge.trim_end(), (scroll + 1).min(total));
             block = block.title_bottom(Line::from(Span::styled(full_gauge, Theme::ok())).alignment(Alignment::Center));

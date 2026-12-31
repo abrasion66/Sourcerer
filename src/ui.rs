@@ -20,6 +20,10 @@ fn style_segment<'a>(seg: &'a str, kind: SyntaxKind) -> Vec<Span<'a>> {
         if tr.starts_with("warning") { return vec![Span::styled(seg, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))]; }
         if tr.starts_with("Compiling") || tr.starts_with("Checking") || tr.starts_with("Finished") || tr.starts_with("Running") { return vec![Span::styled(seg, Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))]; }
         if tr.starts_with("-->") || tr.starts_with("help:") || tr.starts_with("note:") { return vec![Span::styled(seg, Style::default().fg(Color::Cyan))]; }
+        if tr.starts_with("fatal:") || tr.starts_with("error:") || tr.contains("rejected") || tr.contains("denied") { return vec![Span::styled(seg, Theme::err())]; }
+        if tr.starts_with("warning:") { return vec![Span::styled(seg, Theme::warn())]; }
+        if tr.starts_with("hint:") || tr.starts_with("remote:") { return vec![Span::styled(seg, Theme::info())]; }
+        if tr.starts_with("✓") || tr.starts_with("Everything") || tr.starts_with("Already up") || tr.contains("set up to track") || tr.contains(" -> ") { return vec![Span::styled(seg, Theme::ok())]; }
         return vec![Span::styled(seg, Theme::code_text())];
     }
     if kind == SyntaxKind::Toml {
@@ -293,7 +297,7 @@ fn render_bottom_bar(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
     let sty = |active: bool, idx: usize| if active || app.hovered_top == Some(idx) { Theme::tree_selected() } else { Theme::status_bar() };
-    let err = app.status_message.contains('✗') || app.status_message.contains("ERREUR") || app.status_message.contains('⚠');
+    let err = app.status_message.contains("✗") || app.status_message.contains("ERREUR"); let warn = app.status_message.contains("⚠") || app.status_message.contains("⏳"); let succ = app.status_message.starts_with("✓");
     let dup = app.status_message.contains("DOUBLON") || app.status_message.contains('ℹ');
     let mut bar_spans = vec![
         Span::styled(" [T]ools ", sty(app.menu_open == Some(0), 0)),
@@ -320,7 +324,7 @@ fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
         bar_spans.push(Span::styled(format!(" #{id_part} "), Style::default().fg(Color::Black).bg(badge_col).add_modifier(Modifier::BOLD)));
         bar_spans.push(Span::styled(format!(" {tail} "), Theme::status_bar()));
     } else {
-        let st_sty = if err { Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD) } else if dup { Style::default().fg(Color::White).bg(Color::Blue).add_modifier(Modifier::BOLD) } else { Theme::status_bar() };
+        let st_sty = if err { Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD) } else if warn { Style::default().fg(Color::Black).bg(Theme::WARN).add_modifier(Modifier::BOLD) } else if succ { Style::default().fg(Color::Black).bg(Theme::OK).add_modifier(Modifier::BOLD) } else if dup { Style::default().fg(Color::White).bg(Color::Blue).add_modifier(Modifier::BOLD) } else { Theme::status_bar() };
         bar_spans.push(Span::styled(format!("{msg} "), st_sty));
     }
     let bar = Line::from(bar_spans);

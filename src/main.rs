@@ -158,7 +158,7 @@ fn poll_archive(app: &mut App) {
         if let Ok((ok, fname, sz)) = rx.try_recv() {
             app.archive_rx = None;
             app.archive_modal = None;
-            if ok { app.splash_info.positive("Archive créée"); app.status_message = format!("✓ Archive : {fname} ({})", App::fmt_size(sz)); app.refresh_last_archive(); }
+            if ok { app.splash_info.positive("Archive créée"); if app.cargo_output.is_none() { app.status_message = format!("✓ Archive : {fname} ({})", App::fmt_size(sz)); } app.refresh_last_archive(); }
             else { app.status_message = "✗ Échec création archive (7z/zip)".into(); }
             play_alert_sound(app.sound_mode, !ok);
         }
@@ -263,7 +263,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                 crate::clipboard::save_lines("commits", &app.project_bin_name(), &app.saved_commits);
                 let _ = std::fs::remove_file(app.commit_txt_path());
                 app.git_dialog = None;
-                app.git_rx = Some(crate::git::spawn_git(app.root_dir.clone(), "git commit & push".into(), vec![
+                app.status_message = "⏳ git commit & push en cours...".into(); app.git_rx = Some(crate::git::spawn_git(app.root_dir.clone(), "git commit & push".into(), vec![
                     vec!["add".into(), "-A".into()],
                     vec!["commit".into(), "-m".into(), msg],
                     vec!["push".into(), "-u".into(), "origin".into(), "HEAD".into()],
