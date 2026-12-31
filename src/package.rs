@@ -200,7 +200,7 @@ build() {{
 package() {{
 {bolt}  install -Dm755 \"{bin_src}\" \"$pkgdir/usr/bin/{bin}\"
 {icon_inst}  install -dm755 \"$pkgdir/usr/share/applications\"
-  printf '%s\n' \"[Desktop Entry]\" \"Version=1.0\" \"Type=Application\" \"Name={title_bin}\" \"Comment={sdesc}\" \"Exec={bin}\" \"Icon={icon_name}\" \"Terminal=false\" \"StartupWMClass={bin}\" \"Categories=Development;Utility;\" > \"$pkgdir/usr/share/applications/{bin}.desktop\"
+  printf '%s\\n' \"[Desktop Entry]\" \"Version=1.0\" \"Type=Application\" \"Name={title_bin}\" \"Comment={sdesc}\" \"Exec={bin}\" \"Icon={icon_name}\" \"Terminal=false\" \"StartupWMClass={bin}\" \"Categories=Development;Utility;\" > \"$pkgdir/usr/share/applications/{bin}.desktop\"
 }}
 ");
         let shm_pkg = format!("{base}/PKGBUILD");
