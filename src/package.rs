@@ -44,13 +44,13 @@ Categories=Development;Utility;
     pub fn open_makepkg_modal(&mut self) { self.parse_build_md(); let exists = self.root_dir.join(".github/workflows/release.yml").is_file(); let builds: Vec<String> = self.build_variants.iter().filter(|(_, _, _, wf, _)| wf == "release.yml").map(|(n, _, _, _, _)| n.clone()).collect(); let label = if exists { if builds.is_empty() { "release.yml".to_string() } else { format!("release.yml — {}", builds.join(", ")) } } else { "Créer le workflow de base (release.yml)".to_string() }; self.workflow_entry = Some((label, exists)); self.close_all_modals(); self.makepkg_modal = Some(self.makepkg_last.min(6 + self.build_variants.len())); }
     pub fn auto_builds(&self) -> Vec<BuildVariant> {
         let bin = self.project_bin_name();
-        let mk = |name: &str, flags: &str, extra: &str, desc: &str, deps: &str| (format!("{bin}-{name}"), format!("env RUSTFLAGS='{flags}' cargo build --release --locked{extra}; mkdir -p dist; cp target/release/{bin} dist/{bin}-{name}"), desc.to_string(), "release.yml".to_string(), deps.to_string());
+        let mk = |name: &str, flags: &str, extra: &str, desc: &str, deps: &str| (name.to_string(), format!("env RUSTFLAGS='{flags}' cargo build --release --locked{extra}; mkdir -p dist; cp target/release/{bin} dist/{bin}-{name}"), desc.to_string(), "release.yml".to_string(), deps.to_string());
         vec![
             mk("generic", "-C target-cpu=x86-64", "", "Paquet générique x86-64, tourne partout", ""),
             mk("v3", "-C target-cpu=x86-64-v3", "", "x86-64-v3 AVX2, CPU récents", ""),
             mk("native", "-C target-cpu=native", "", "Optimisé pour le CPU du runner GitHub, pas le tien", ""),
             mk("super", "-C target-cpu=native", " --config profile.release.lto=true --config profile.release.codegen-units=1 --config profile.release.strip=true", "Natif + LTO + strip, build lent", ""),
-            (format!("{bin}-bolt"), format!("env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/{bin} -o dist/{bin}-bolt -split-functions -split-all-cold -split-eh -dyno-stats"), "SUPER + réordonnancement BOLT du binaire".to_string(), "release.yml".to_string(), "llvm-bolt".to_string()),
+            ("bolt".to_string(), format!("env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/{bin} -o dist/{bin}-bolt -split-functions -split-all-cold -split-eh -dyno-stats"), "SUPER + réordonnancement BOLT du binaire".to_string(), "release.yml".to_string(), "llvm-bolt".to_string()),
         ]
     }
     pub fn workflow_builds(&self) -> Vec<BuildVariant> { let mut v = self.auto_builds(); v.extend(self.build_variants.iter().cloned()); v }
@@ -66,19 +66,20 @@ pub fn workflow_yaml(&self) -> String {
           chmod +x ./release
           su - builder -c 'cd $GITHUB_WORKSPACE && ./release'
 "); }
-        for (n, cmd, _, _, _) in &sel { let mut esc = String::new(); for c in cmd.chars() { if c == char::from(39) { esc.push_str(&format!("{0}{1}{0}{0}", char::from(39), char::from(92))); } else { if [92, 34, 36, 96].contains(&(c as u32)) { esc.push(char::from(92)); } esc.push(c); } }; steps.push_str(&format!("      - name: Build {n}
-        run: su - builder -c \"cd $GITHUB_WORKSPACE && fish -c '{esc}'\"
-")); }
+        for (n, cmd, _, _, _) in &sel { steps.push_str(&format!("      - name: Build {n}
+        run: |
+")); for part in cmd.split("; ") { steps.push_str(&format!("          {}
+", part.trim())); } }
 
         let bin = self.project_bin_name();
         if self.wf_formats.contains("zip") && !deps.iter().any(|x| x == "zip") { deps.push("zip".to_string()); }
         let mut pack = String::new();
         for (n, _, _, _, _) in &sel {
-            let suffix = n.strip_prefix("sourcerer-").unwrap_or(n.as_str());
+            let suffix = n.as_str();
             let file = format!("{bin}-{suffix}");
             if self.wf_formats.contains("zip") { pack.push_str(&format!("      - name: Package {n} zip\n        run: |\n          mkdir -p dist/pkg-{suffix}\n          cp dist/{file} dist/pkg-{suffix}/{bin}\n          cp README.md dist/pkg-{suffix}/ 2>/dev/null || true\n          cd dist/pkg-{suffix} && zip -r ../{file}.zip . && cd ../..\n          rm -rf dist/pkg-{suffix}\n")); }
             if self.wf_formats.contains("tar") { pack.push_str(&format!("      - name: Package {n} tar\n        run: |\n          mkdir -p dist/pkg-{suffix}\n          cp dist/{file} dist/pkg-{suffix}/{bin}\n          cp README.md dist/pkg-{suffix}/ 2>/dev/null || true\n          tar -czf dist/{file}.tar.gz -C dist/pkg-{suffix} .\n          rm -rf dist/pkg-{suffix}\n")); }
-            if self.wf_formats.contains("arch") { let pkgname = if sel.len() == 1 { bin.clone() } else { file.clone() }; pack.push_str(&format!("      - name: Package {n} arch\n        run: |\n          VERSION=$(echo \"$GITHUB_REF_NAME\" | sed 's/^v//')\n          case \"$VERSION\" in *[!0-9.]*) VERSION=0.0.0;; esac\n          printf '%s\\n' \"pkgname={pkgname}\" \"pkgver=$VERSION\" \"pkgrel=1\" \"pkgdesc={bin}\" \"arch=('x86_64')\" \"license=('unknown')\" \"options=('!strip')\" \"package() {{ install -Dm755 \\\"$startdir/dist/{file}\\\" \\\"$pkgdir/usr/bin/{bin}\\\"; }}\" > PKGBUILD\n          chown builder:builder PKGBUILD\n          su - builder -c \"cd $GITHUB_WORKSPACE && makepkg -f --noconfirm\"\n          cp -f *.pkg.tar.* dist/\n")); }
+            if self.wf_formats.contains("arch") { let pkgname = if sel.len() == 1 { bin.clone() } else { file.clone() }; pack.push_str(&format!("      - name: Package {n} arch\n        run: |\n          VERSION=$(echo \"$GITHUB_REF_NAME\" | sed 's/^v//')\n          case \"$VERSION\" in *[!0-9.]*) VERSION=0.0.0;; esac\n          printf '%s\\n' \"pkgname={pkgname}\" \"pkgver=$VERSION\" \"pkgrel=1\" \"pkgdesc={bin}\" \"arch=('x86_64')\" \"license=('unknown')\" \"options=('!strip')\" 'package() {{ install -Dm755 \"$startdir/dist/{file}\" \"$pkgdir/usr/bin/{bin}\"; }}' > PKGBUILD\n          chown builder:builder PKGBUILD\n          su - builder -c \"cd $GITHUB_WORKSPACE && makepkg -f --noconfirm\"\n          cp -f *.pkg.tar.* dist/\n")); }
         }
         steps.push_str(&pack);
         let fmts: Vec<&str> = ["zip", "tar", "arch"].into_iter().filter(|f| self.wf_formats.contains(*f)).collect();
