@@ -28,7 +28,6 @@ jobs:
           env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1
           mkdir -p dist
           llvm-bolt target/release/sourcerer -o dist/sourcerer-bolt -split-functions -split-all-cold -split-eh -dyno-stats
-        shell: fish
       - name: Package bolt zip
         run: |
           mkdir -p dist/pkg-bolt
