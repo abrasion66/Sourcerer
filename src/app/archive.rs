@@ -85,7 +85,7 @@ impl App {
         let Some((name, path, _, _)) = self.archive_list.get(self.archive_cursor).cloned() else { self.status_message = "Aucune archive à restaurer".into(); return; };
         self.archive_modal = None; let root = self.root_dir.clone(); let (tx, rx) = mpsc::channel(); self.restore_rx = Some(rx); self.status_message = format!("⏳ Restauration : {name}...");
         std::thread::spawn(move || {
-            let tmp = crate::clipboard::ram_dir().join(format!("sourcerer_restore_{}", std::process::id())); let _ = fs::remove_dir_all(&tmp); let _ = fs::create_dir_all(&tmp);
+            let tmp = { let base = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0); let mut found = None; for i in 0..100u32 { let cand = crate::clipboard::ram_dir().join(format!("sourcerer_restore_{}_{}_{}", std::process::id(), base, i)); if fs::create_dir(&cand).is_ok() { found = Some(cand); break; } } found.unwrap_or_else(|| crate::clipboard::ram_dir().join(format!("sourcerer_restore_absent_{}_{}", std::process::id(), base))) };
             let p_str = path.display().to_string();
             let extracted = if name.ends_with(".7z") {
                 Command::new("7z").args(["x", "-aoa", &p_str, &format!("-o{}", tmp.display())]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
@@ -233,9 +233,10 @@ impl App {
     pub fn run_source_to_ram(&mut self) { self.export_checked_sources(true); }
     pub fn export_all_to_ram(&mut self) { self.open_export_modal(); self.checked_files = self.nodes.iter().filter(|n| !n.is_dir).map(|n| n.path.clone()).collect(); self.run_source_to_ram(); if self.status_message.starts_with('\u{2713}') { self.splash_info.positive("En mémoire"); } }
     pub fn run_source_to_text(&mut self) { self.export_checked_sources(false); }
+    fn destroy_target_ok(&self) -> bool { let (Ok(root), Ok(parent)) = (self.root_dir.canonicalize(), self.projects_dir.canonicalize()) else { return false }; root.parent() == Some(parent.as_path()) && root.file_name().map(|n| n != "sourcerer").unwrap_or(false) && root.join("Cargo.toml").is_file() }
     pub fn open_destroy_project_modal(&mut self) {
         self.close_all_modals();
-        if self.project_bin_name() == "sourcerer" || !self.root_dir.join("Cargo.toml").is_file() {
+        if !self.destroy_target_ok() {
             self.status_message = "🔒 Sécurité : impossible de détruire ce répertoire".into();
             return;
         }
@@ -245,9 +246,9 @@ impl App {
         let Some((txt, _)) = self.destroy_project_modal.clone() else { return; };
         if txt.trim() != "YES" { return; }
         self.destroy_project_modal = None;
-        let target = self.root_dir.clone();
+        let Ok(target) = self.root_dir.canonicalize() else { return };
         let name = self.root_name().unwrap_or_else(|| self.project_bin_name());
-        if name == "sourcerer" || !target.join("Cargo.toml").is_file() { return; }
+        if !self.destroy_target_ok() { return; }
         match fs::remove_dir_all(&target) {
             Ok(()) => {
                 self.refresh_projects_cache();

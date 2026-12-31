@@ -141,11 +141,11 @@ fn key_config_gh(app: &mut App, k: KeyEvent) -> bool {
                 app.config_gh_edit = None;
                 app.github_user = u.clone();
                 app.save_cfg();
-                if !u.is_empty() && crate::git::is_repo(&app.root_dir) {
+                let mut remote_ok = true; if !u.is_empty() && crate::git::is_repo(&app.root_dir) {
                     let url = format!("https://github.com/{u}/{}.git", app.project_bin_name());
-                    let _ = crate::git::set_remote(&app.root_dir, &url);
+                    remote_ok = crate::git::set_remote(&app.root_dir, &url).is_ok();
                     app.git_remote_cache = crate::git::remote_url(&app.root_dir);
-                } app.status_message = format!("✓ Utilisateur GitHub : {}", app.github_user);
+                } app.status_message = if u.is_empty() || !crate::git::is_repo(&app.root_dir) || remote_ok { format!("✓ Utilisateur GitHub : {}", app.github_user) } else { format!("✗ Utilisateur GitHub : {} (remote non posé)", app.github_user) };
             }
             _ => { edit_line_key(&k, txt, cur, false); }
         }

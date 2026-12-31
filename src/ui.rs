@@ -343,6 +343,9 @@ let mut ls = ListState::default(); ls.select(Some(selected));
     frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
 }
 
+pub const CONFIG_PCT: (u16, u16) = (74, 46); pub const CRATES_PCT: (u16, u16) = (80, 56); pub const GIT_PCT: (u16, u16) = (84, 66); pub const CANCEL_CARGO_PCT: (u16, u16) = (58, 36); pub const DESTROY_PCT: (u16, u16) = (62, 42); pub const DIR_PICKER_PCT: (u16, u16) = (64, 68); pub const EDITOR_PCT: (u16, u16) = (72, 44); pub const EXPORT_PCT: (u16, u16) = (66, 74); pub const LOG_PCT: (u16, u16) = (86, 76); pub const CARGO_OUT_PCT: (u16, u16) = (78, 74); pub const TODO_PCT: (u16, u16) = (68, 52); pub const CLIP_PCT: (u16, u16) = (76, 72); pub const MAKEPKG_SIZE: (u16, u16) = (44, 12); pub const CARGO_SIZE: (u16, u16) = (56, 12);
+pub fn modal_area_pct(frame: &mut Frame, pct: (u16, u16)) -> Rect { modal_area(frame, pct.0, pct.1) }
+pub fn centered_fixed(size: (u16, u16), area: Rect) -> Rect { let w = size.0.min(area.width.saturating_sub(4)); let h = size.1.min(area.height.saturating_sub(2)); Rect::new(area.x + area.width.saturating_sub(w) / 2, area.y + area.height.saturating_sub(h) / 2, w, h) }
 pub fn modal_area(frame: &mut Frame, percent_x: u16, percent_y: u16) -> Rect { let area = centered_rect(percent_x, percent_y, frame.area()); frame.render_widget(Clear, area); area }
 pub fn modal_block<'a>(title: impl Into<Line<'a>>, style: Style, rounded: bool) -> Block<'a> {
     let b = Block::default().title(title.into()).borders(Borders::ALL).border_style(style);

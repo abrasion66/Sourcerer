@@ -21,7 +21,7 @@ pub(super) fn cursor_spans(text: &str, cursor: usize) -> (String, String, String
     chars.get(pos).map(|c| c.to_string()).unwrap_or_else(|| " ".into()), if pos < chars.len() { chars[pos + 1..].iter().collect() } else { String::new() }) }
 
 pub(super) fn render_text_editor_popup(frame: &mut Frame, title: String, text: &str, cursor: usize) {
-    let ed_area = crate::ui::modal_area(frame, 72, 44);
+    let ed_area = crate::ui::modal_area_pct(frame, crate::ui::EDITOR_PCT);
     let (b, cur_ch, a) = cursor_spans(text, cursor);
         let body = vec![Line::from(""),
         Line::from(vec![Span::raw("  "), Span::styled(b, Theme::tree_file()), Span::styled(cur_ch, Theme::tree_selected()), Span::styled(a, Theme::tree_file())]),
@@ -32,7 +32,7 @@ pub(super) fn render_text_editor_popup(frame: &mut Frame, title: String, text: &
 }
 
 pub fn render_cancel_cargo_popup(frame: &mut Frame, cmd: &str) {
-    let area = crate::ui::modal_area(frame, 58, 36);
+    let area = crate::ui::modal_area_pct(frame, crate::ui::CANCEL_CARGO_PCT);
     let clean = cmd.replace(" --color never", "");
     let lines = vec![Line::from(""), Line::from(vec![Span::styled("Interrompre la commande : ", Theme::tree_file()), Span::styled(clean, Theme::warn())]), Line::from(""),
         Line::from(vec![Span::styled("[Entrée / O]", Theme::tree_selected()), Span::styled(" - Arrêter et fermer    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()),
@@ -77,10 +77,13 @@ pub fn render_help_popup(frame: &mut Frame) {
         row("Alt + T / A / P / G / C", "Tools, Affichage, Projets, GitHub, Config"),
         row("F2 / F3 / F4 / F5", "Presse-papiers, Journal, Crates, TODO List"),
         row("c / C", "Menu Cargo (Check, Clippy, Build, Test)"),
+        row("F1", "Cette aide"),
         Line::from(""),
         sec("Export, Diff & Système"),
         row("Ctrl+E / Ctrl+D / F8", "Exporter, Diff session, Archive (Ctrl+F8 : purge, garde 3)"),
         row("r", "Rafraîchir l'arborescence du projet"),
+        row("Préfixe vert/jaune/rouge", "Modifié ok / Bouclier RAM / Modifié en échec (diff)"),
+        row("Ctrl+D", "Diff de session pour débuggage, sans git"),
         row("Esc / q / Ctrl+X", "Fermer fenêtre / Quitter / Quitter en force"),
     ];
     frame.render_widget(Paragraph::new(shortcuts).block(crate::ui::modal_block(" 📖 Aide — Raccourcis clavier ", Theme::border_active(), false)), area);

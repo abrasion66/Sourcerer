@@ -58,7 +58,7 @@ pub fn render_git_dialog(frame: &mut Frame, app: &App, tab: GitTab, editing: boo
         let st = if !t.enabled(is_repo) { Theme::inactive() } else if t == tab { Theme::tree_selected() } else if t == GitTab::Guide { Theme::tree_dir() } else { Theme::tree_file() };
         ListItem::new(Line::from(Span::styled(format!(" {:<20}", t.label()), st)))
     }).collect();
-    let r_col = render_two_col_modal(frame, (84, 66), 23, " 🐙 GitHub ", !app.git_right_focus, left);
+    let r_col = render_two_col_modal(frame, crate::ui::GIT_PCT, 23, " 🐙 GitHub ", !app.git_right_focus, left);
     if tab == GitTab::Guide {
             let guide = vec![Line::from(""),
             Line::from(vec![Span::styled("  1. Initialiser (init) : ", Theme::tree_dir()), Span::styled("Active Git dans ce projet (1 seule fois).", Theme::tree_file())]),

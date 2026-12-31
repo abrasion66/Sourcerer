@@ -128,7 +128,7 @@ pub fn set_cargo_toml_ver(root: &Path, crate_name: &str, new_ver: &str) -> bool 
         }
         out.push(l.to_string());
     }
-    if changed { let _ = fs::write(&p, out.join(std::str::from_utf8(&[10]).unwrap_or(""))); }
+    if changed { return fs::write(&p, out.join(std::str::from_utf8(&[10]).unwrap_or(""))).is_ok(); }
     changed
 }
 
@@ -182,7 +182,7 @@ pub fn spawn_release(name: String, repo: String, ver: String) -> Receiver<(Strin
 }
 
 pub fn render_popup(frame: &mut Frame, rows: &[CrateRow], cursor: usize, _col: usize, loading: bool, tick: usize, info: Option<&(String, String, usize)>) {
-    let area = centered_rect(80, 56, frame.area()); frame.render_widget(Clear, area);
+    let area = centered_rect(crate::ui::CRATES_PCT.0, crate::ui::CRATES_PCT.1, frame.area()); frame.render_widget(Clear, area);
     let frames = ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"];
     let nsel = rows.iter().filter(|r| r.checked && r.target().is_some()).count();
     let nmaj = rows.iter().filter(|r| r.checked && r.choice==2).count();

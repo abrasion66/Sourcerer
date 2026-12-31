@@ -10,10 +10,12 @@ use ratatui::layout::Rect;
 
 pub(super) fn config_cat_rows(cat: usize) -> usize { match cat { 0 | 3 => 4, 2 => 3, 4 => 1, _ => 2 } }
 pub(super) fn list_offset(cur: usize, view_h: usize, margin: usize) -> usize { cur.saturating_sub(view_h.saturating_sub(margin)) }
-pub(super) fn list_modal_index(col: u16, row: u16, w: u16, h: u16, spec: (u16, u16, usize, usize, usize)) -> Option<usize> { let (px, py, len, cur, margin) = spec; let (x0, y0, mw, mh) = mrect(px, py, w, h);
+pub(super) fn list_modal_index(col: u16, row: u16, w: u16, h: u16, spec: ((u16, u16), usize, usize, usize)) -> Option<usize> { let (pct, len, cur, margin) = spec; let (x0, y0, mw, mh) = mrect_pct(pct, w, h);
     if col > x0 && col < x0 + mw.saturating_sub(1) && row > y0 && row < y0 + mh.saturating_sub(1) { let idx = list_offset(cur, mh.saturating_sub(2) as usize, margin) + (row - y0 - 1) as usize; if idx < len { return Some(idx); } } None }
 pub(super) fn cycle(val: usize, len: usize, delta: isize) -> usize { if len == 0 { 0 } else { (val as isize + delta).rem_euclid(len as isize) as usize } }
 pub(super) fn in_box(col: u16, row: u16, b: (u16, u16, u16, u16)) -> bool { col >= b.0 && col < b.0 + b.2 && row >= b.1 && row < b.1 + b.3 }
+pub(super) fn mrect_pct(pct: (u16, u16), w: u16, h: u16) -> (u16, u16, u16, u16) { mrect(pct.0, pct.1, w, h) }
+pub(super) fn frect(size: (u16, u16), w: u16, h: u16) -> (u16, u16, u16, u16) { let r = crate::ui::centered_fixed(size, Rect::new(0, 0, w, h)); (r.x, r.y, r.width, r.height) }
 pub(super) fn mrect(px: u16, py: u16, w: u16, h: u16) -> (u16, u16, u16, u16) { let r = centered_rect(px, py, Rect::new(0, 0, w, h)); (r.x, r.y, r.width, r.height) }
 pub fn dropdown_bounds(app: &crate::app::App, m_idx: usize) -> (u16, usize, u16) {
     let x = match m_idx { 0 => 0, 1 => 9, 2 => 22, _ => 33 };
@@ -57,12 +59,19 @@ pub(super) fn edit_line_key(k: &KeyEvent, txt: &mut String, cur: &mut usize, all
 
 #[cfg(test)]
 mod tests {
-    use super::{config_cat_rows, list_offset};
+    use super::{config_cat_rows, frect, in_box, list_modal_index, list_offset, mrect_pct};
     #[test]
     fn test_input_helpers() {
         assert_eq!(config_cat_rows(0), 4);
         assert_eq!(config_cat_rows(1), 2);
         assert_eq!(config_cat_rows(2), 3);
         assert_eq!(list_offset(0, 20, 1), 0); assert_eq!(list_offset(19, 20, 1), 0); assert_eq!(list_offset(25, 20, 1), 6); assert_eq!(list_offset(25, 20, 3), 8);
+        assert_eq!(mrect_pct(crate::ui::GIT_PCT, 200, 50), (16, 8, 168, 33));
+        assert_eq!(frect(crate::ui::MAKEPKG_SIZE, 100, 40), (28, 14, 44, 12));
+        assert_eq!(frect(crate::ui::CARGO_SIZE, 40, 10), (2, 1, 36, 8));
+        assert!(in_box(28, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40)));
+        assert!(!in_box(27, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40)));
+        assert_eq!(list_modal_index(50, 10, 100, 40, (crate::ui::TODO_PCT, 5, 0, 3)), Some(0));
+        assert_eq!(mrect_pct(crate::ui::GIT_PCT, 200, 50), (16, 8, 168, 33)); assert_eq!(frect(crate::ui::MAKEPKG_SIZE, 100, 40), (28, 14, 44, 12)); assert_eq!(frect(crate::ui::CARGO_SIZE, 40, 10), (2, 1, 36, 8)); assert!(in_box(28, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40))); assert!(!in_box(27, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40))); assert_eq!(list_modal_index(50, 10, 100, 40, (crate::ui::TODO_PCT, 5, 0, 3)), Some(0));
     }
 }

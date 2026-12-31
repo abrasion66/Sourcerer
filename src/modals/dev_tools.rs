@@ -35,7 +35,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 pub fn render_clip_popup(frame: &mut Frame, app: &App, tab: ClipTab) {
-    let area = crate::ui::modal_area(frame, 76, 72);
+    let area = crate::ui::modal_area_pct(frame, crate::ui::CLIP_PCT);
     let raw = match tab { ClipTab::Clipboard => &app.clip_contents.0, ClipTab::Primary => &app.clip_contents.1 };
     let clean: Vec<String> = raw.lines().map(clean_display_line).collect();
     let wrapped = wrap_code_lines(&clean, area.width.saturating_sub(2) as usize, SyntaxKind::Rust);
@@ -63,7 +63,7 @@ pub fn render_init_cmd_popup(frame: &mut Frame, cmd: &str) {
 }
 
 pub fn render_log_popup(frame: &mut Frame, app: &App) {
-    let w = centered_rect(86, 76, frame.area()).width as usize;
+    let w = centered_rect(crate::ui::LOG_PCT.0, crate::ui::LOG_PCT.1, frame.area()).width as usize;
     let white = Style::default().fg(Color::Rgb(255, 255, 255));
     let entries = app.cmd_logs.iter().enumerate().map(|(idx, log)| {
         let sel = idx == app.log_cursor;
@@ -83,7 +83,7 @@ pub fn render_log_popup(frame: &mut Frame, app: &App) {
     render_expandable_list(frame, title, entries, (app.log_cursor, app.log_expanded, app.log_scroll), "  Aucune commande exécutée.", match app.cmd_logs.first() {
         Some(l) if app.unseen_logs.contains(&l.id) => if l.duplicate { Theme::info() } else if l.restored { Theme::restored() } else if !l.ok { Theme::err() } else if l.sanitized { Theme::warn() } else { Theme::ok() },
         _ => Theme::border_active(),
-    }, (86, 76));
+    }, crate::ui::LOG_PCT);
 }
 
 pub fn cargo_bottom_buttons(cmd: &str, ok: bool, can_fix: bool) -> Vec<(char, &str)> {
@@ -102,7 +102,7 @@ pub fn cargo_bottom_buttons(cmd: &str, ok: bool, can_fix: bool) -> Vec<(char, &s
 
 pub fn render_cargo_popup(frame: &mut Frame, app: &App) {
     if let Some((ref cmd, ok, ref out)) = app.cargo_output {
-        let area = crate::ui::modal_area(frame, 78, 74);
+        let area = crate::ui::modal_area_pct(frame, crate::ui::CARGO_OUT_PCT);
         let clean: Vec<String> = if out.is_empty() { vec!["En attente de sortie...".into()] } else { out.lines().map(clean_display_line).collect() };
         let wrapped = wrap_code_lines(&clean, area.width.saturating_sub(2) as usize, SyntaxKind::Cargo);
         let total = wrapped.len().max(1);
@@ -131,8 +131,8 @@ pub fn render_cargo_popup(frame: &mut Frame, app: &App) {
         frame.render_widget(Paragraph::new(visible).block(block), area);
         return;
     }
-    let r = frame.area(); let (w, h) = (56u16.min(r.width.saturating_sub(4)), 12u16.min(r.height.saturating_sub(2)));
-    let area = ratatui::layout::Rect::new(r.x + (r.width.saturating_sub(w)) / 2, r.y + (r.height.saturating_sub(h)) / 2, w, h); frame.render_widget(Clear, area);
+    let r = frame.area();
+    let area = crate::ui::centered_fixed(crate::ui::CARGO_SIZE, r); frame.render_widget(Clear, area);
     let panes = ratatui::layout::Layout::default().direction(ratatui::layout::Direction::Vertical).constraints([ratatui::layout::Constraint::Length(8), ratatui::layout::Constraint::Min(4)]).split(area);
     let est_lbl = crate::estimation::estimated_secs(&app.root_dir, &app.project_bin_name()).map(|v| format!(" (~{v:.1}s)")).unwrap_or_else(|| " (non calibré)".into());
     let rows = [("K", "Check ".to_string()), ("Y", "Clippy".to_string()), ("B", format!("Build{est_lbl}")), ("T", "Test  ".to_string())];
@@ -159,7 +159,7 @@ pub fn render_todo_popup(frame: &mut Frame, app: &App) {
         render_text_editor_popup(frame, ttl, text, cursor);
         return;
     }
-    let w = centered_rect(68, 52, frame.area()).width as usize;
+    let w = centered_rect(crate::ui::TODO_PCT.0, crate::ui::TODO_PCT.1, frame.area()).width as usize;
     let entries = app.todo_items.iter().enumerate().map(|(idx, item)| {
         let sel = idx == app.todo_cursor;
         let row_bg = row_bg(sel);
@@ -169,5 +169,5 @@ pub fn render_todo_popup(frame: &mut Frame, app: &App) {
         (Span::styled(head, r_st), Span::styled(item.chars().take(avail).collect::<String>(), if sel { row_bg } else { Theme::tree_file() }), vec![])
     }).collect();
     let title = " TODO — [Entrée] Git Commit | [e] Éditer | [n] Nouveau | [Esc] Fermer ";
-    render_expandable_list(frame, title, entries, (app.todo_cursor, None, app.todo_scroll), "  Aucune entrée TODO — [n] pour créer ou balise TODO:", Theme::border_active(), (68, 52));
+    render_expandable_list(frame, title, entries, (app.todo_cursor, None, app.todo_scroll), "  Aucune entrée TODO — [n] pour créer ou balise TODO:", Theme::border_active(), crate::ui::TODO_PCT);
 }

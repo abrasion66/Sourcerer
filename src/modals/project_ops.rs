@@ -42,7 +42,7 @@ pub fn render_startup_picker(frame: &mut Frame, app: &App, cursor: usize) {
     frame.render_stateful_widget(List::new(items).highlight_style(Theme::tree_selected()), chunks[2], &mut ls);
 }
 pub fn render_export_popup(frame: &mut Frame, app: &App) {
-    let area = crate::ui::modal_area(frame, 66, 74);
+    let area = crate::ui::modal_area_pct(frame, crate::ui::EXPORT_PCT);
     let items: Vec<ListItem> = app.nodes.iter().map(|n| {
         let chk = if app.is_node_checked(n) { "[x] " } else { "[ ] " };
         let st = if n.is_dir { Theme::tree_dir() } else if n.name.starts_with("main.") { Theme::tree_file().add_modifier(Modifier::BOLD) } else { Theme::tree_file() };
@@ -57,7 +57,7 @@ pub fn render_export_popup(frame: &mut Frame, app: &App) {
     frame.render_stateful_widget(List::new(items).block(Block::default().title(title).title_bottom(bottom).borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
 }
 pub fn render_dir_picker(frame: &mut Frame, dir: &std::path::Path, items: &[(String, std::path::PathBuf)], cursor: usize) {
-    let area = crate::ui::modal_area(frame, 64, 68);
+    let area = crate::ui::modal_area_pct(frame, crate::ui::DIR_PICKER_PCT);
     let list: Vec<ListItem> = items.iter().map(|(n, _)| ListItem::new(Line::from(vec![Span::styled(" 📁 ", Theme::tree_dir()), Span::styled(n, Theme::tree_file())]))).collect();
     let mut ls = ListState::default();
     if !items.is_empty() {
@@ -66,7 +66,7 @@ pub fn render_dir_picker(frame: &mut Frame, dir: &std::path::Path, items: &[(Str
     frame.render_stateful_widget(List::new(list).block(crate::ui::modal_block(title, Theme::border_active(), false)).highlight_style(Theme::tree_selected()), area, &mut ls);
 }
 pub fn render_destroy_project_popup(frame: &mut Frame, app: &App, text: &str, cursor: usize) {
-    let area = crate::ui::modal_area(frame, 62, 42);
+    let area = crate::ui::modal_area_pct(frame, crate::ui::DESTROY_PCT);
     let (b, cur_ch, a) = super::cursor_spans(text, cursor);
     let ready = text.trim() == "YES";
     let lines = vec![
@@ -85,8 +85,8 @@ pub fn render_destroy_project_popup(frame: &mut Frame, app: &App, text: &str, cu
 
 pub fn render_makepkg_popup(frame: &mut Frame, cursor: usize) {
     let r = frame.area();
-    let (w, h) = (44u16.min(r.width.saturating_sub(4)), 12u16.min(r.height.saturating_sub(2)));
-    let area = ratatui::layout::Rect::new(r.x + (r.width.saturating_sub(w)) / 2, r.y + (r.height.saturating_sub(h)) / 2, w, h);
+    
+    let area = crate::ui::centered_fixed(crate::ui::MAKEPKG_SIZE, r);
     frame.render_widget(Clear, area);
     let opts = [("1", "Generic (x86-64)"), ("2", "v3 (AVX2)"), ("3", "Natif (CPU local)"), ("4", "SUPER (natif + LTO)"), ("5", "BOLT (SUPER + bolt)"), ("6", "Installer .desktop")];
     let mut lines = vec![Line::from("")];

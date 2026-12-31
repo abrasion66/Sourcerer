@@ -123,3 +123,14 @@ Lorsque l'utilisateur demande un **check** ou un audit du projet, vérifier syst
 3. **Sécurité & Actions critiques** : Maintien de `2.0s` actif sur les actions destructives (`Restaurer archive`, `git commit`, `git push`) et échappement des chemins passés à `fish` / `python3`.
 4. **Dictionnaire `autofix.rs`** : Si une nouvelle erreur récurrente (`fish`, `python3`, `cargo`) apparaît, ajouter une règle de réparation automatique et son test unitaire dans `src/autofix.rs`.
 - Tout ce qui n'a pas besoin d'être persistant après l'arrêt du programme reste en mémoire/RAM, jamais sur disque.
+
+---
+
+## 6. Diff, couleurs, autofix, RAM, souris
+* **Diff de session (Ctrl+D)** : outil de débuggage pour l IA, aucun rapport avec git, pas de repli git diff. Lignes modifiées plus 3 lignes de contexte, depuis la première photographie RAM de la session.
+* **Préfixe arbre** : vert modifié ok, jaune bouclier RAM restauré (nom barré), rouge modifié en échec. Rouge uniquement si le fichier a réellement changé, donc toujours un diff à visualiser.
+* **Couleurs arbre** : noms gris foncé, dossiers bleus gras, .md violet nom et extension, main.* couleur de son extension, extensions rs jaune, toml/lock cyan. Couleurs centralisées dans theme.rs.
+* **Diff visuel** : ajouts fond vert, suppressions fond rouge, mots changés surlignés vif sur les paires -/+, lignes longues repliées.
+* **Autofix** : catalogue des erreurs récurrentes de l IA en fish/python (heredoc, VAR=val, export, substitutions, guillemets), réparées avant exécution pour éviter un aller-retour Ctrl+V. Chaque règle : déclencheur étroit, test positif et test négatif, ne jamais corriger par erreur ce qui était correct.
+* **Disque évité au maximum** : temporaire égale RAM (/dev/shm via ram_dir), extraction de restauration en RAM, copie dans le projet seulement après validation. Ctrl+F8 purge les archives en gardant les 3 verrouillées.
+* **Souris** : file d événements vidée à chaque tour, seul le dernier déplacement est traité, le survol ne rejoue pas le trajet. Menu : zone de grâce avant fermeture.

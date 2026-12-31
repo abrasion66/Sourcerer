@@ -1,4 +1,4 @@
-use super::{config_cat_rows, cycle, dropdown_bounds, in_box, list_modal_index, list_offset, mrect, paste_into, top_item_at};
+use super::{config_cat_rows, cycle, dropdown_bounds, in_box, list_modal_index, list_offset, frect, mrect_pct, paste_into, top_item_at};
 use crate::app::{ActivePane, App};
 use crate::git::GitTab;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -110,20 +110,19 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     } else if let Some(m_idx) = app.menu_open {
         let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
         if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; } } else if row > 4 + ilen as u16 || col + 3 < x0 || col > x0 + mw + 3 { app.menu_open = None; app.menu_search.clear(); }
-    } else if app.makepkg_modal.is_some() { let (mw, mh) = (44u16.min(tw.saturating_sub(4)), 12u16.min(th.saturating_sub(2))); let (x0, y0) = ((tw.saturating_sub(mw)) / 2,
-        (th.saturating_sub(mh)) / 2); if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
+    } else if app.makepkg_modal.is_some() { let (x0, y0, mw, _mh) = frect(crate::ui::MAKEPKG_SIZE, tw, th);  if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
     } else if app.modal == Some(crate::app::Modal::Cargo) && app.cargo_output.is_none() {
-        let mw = 56u16.min(tw.saturating_sub(4)); let (x0, y0) = ((tw.saturating_sub(mw)) / 2, (th.saturating_sub(12u16.min(th.saturating_sub(2)))) / 2);
+        let (x0, y0, mw, _mh) = frect(crate::ui::CARGO_SIZE, tw, th);
         if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; }
     } else if let Some((ref mut cat, ref mut sel_row)) = app.config_modal {
-        let (x0, y0, mw, mh) = mrect(74, 46, tw, th);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::CONFIG_PCT, tw, th);
         if in_box(col, row, (x0, y0, mw, mh)) {
             let ry = row.saturating_sub(y0 + 1);
             if col < x0 + 18 && ry <= 4 { *cat = ry as usize; *sel_row = 0; }
             else if col >= x0 + 18 && ry >= 1 && (ry as usize) <= config_cat_rows(*cat) { *sel_row = (ry - 1) as usize; }
         }
     } else if let Some((ref rows, _, _)) = app.crates_modal.clone() {
-        let (x0, y0, mw, mh) = mrect(80, 56, tw, th);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::CRATES_PCT, tw, th);
         if in_box(col, row, (x0, y0, mw, mh)) && row >= y0 + 3 {
             let idx = (row - (y0 + 3)) as usize;
             let c_start = x0 + mw * 28 / 100; let c_w = (mw * 24 / 100).max(1);
@@ -143,7 +142,7 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
             }
         }
     } else if let Some((tab, false, _, _)) = app.git_dialog {
-        let (x0, y0, mw, mh) = mrect(84, 66, tw, th);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::GIT_PCT, tw, th);
         if in_box(col, row, (x0, y0, mw, mh)) {
             app.git_right_focus = col >= x0 + 23;
             let ry = row.saturating_sub(y0 + 1) as usize;
@@ -155,13 +154,13 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     } else if app.startup_picker.is_some() {
         let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, tw, th); if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if idx < app.projects_cache.len() { app.startup_picker = Some(idx); } }
     } else if let Some((_, ref items, ref mut cur)) = app.dir_picker {
-        if let Some(idx) = list_modal_index(col, row, tw, th, (64, 68, items.len(), *cur, 1)) { *cur = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (crate::ui::DIR_PICKER_PCT, items.len(), *cur, 1)) { *cur = idx; }
     } else if app.modal == Some(crate::app::Modal::Export) {
-        if let Some(idx) = list_modal_index(col, row, tw, th, (66, 74, app.nodes.len(), app.export_cursor, 1)) { app.export_cursor = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (crate::ui::EXPORT_PCT, app.nodes.len(), app.export_cursor, 1)) { app.export_cursor = idx; }
     } else if app.modal == Some(crate::app::Modal::Todo) {
-        if let Some(idx) = list_modal_index(col, row, tw, th, (68, 52, app.todo_items.len(), app.todo_cursor, 3)) { app.todo_cursor = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (crate::ui::TODO_PCT, app.todo_items.len(), app.todo_cursor, 3)) { app.todo_cursor = idx; }
     } else if app.modal == Some(crate::app::Modal::Log) && app.log_expanded.is_none() {
-        if let Some(idx) = list_modal_index(col, row, tw, th, (86, 76, app.cmd_logs.len(), app.log_cursor, 3)) { app.log_cursor = idx; }
+        if let Some(idx) = list_modal_index(col, row, tw, th, (crate::ui::LOG_PCT, app.cmd_logs.len(), app.log_cursor, 3)) { app.log_cursor = idx; }
     } else if !app.has_blocking_modal() && app.menu_open.is_none() && row >= 1 && row + 1 < th {
         if col < app.tree_pane_width(tw) {
             app.active_pane = ActivePane::Tree;
@@ -209,7 +208,7 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
 
 
 fn click_confirm_cancel(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect(58, 36, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_cargo(); } else { app.confirm_cancel_cargo = false; } return true; }
+    if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect_pct(crate::ui::CANCEL_CARGO_PCT, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_cargo(); } else { app.confirm_cancel_cargo = false; } return true; }
     false
 }
 
@@ -225,8 +224,7 @@ fn click_confirm_delete(app: &mut App, _col: u16, _row: u16, _w: u16, _h: u16) -
 
 fn click_makepkg(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if app.makepkg_modal.is_some() {
-        let (mw, mh) = (44u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2)));
-        let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2);
+        let (x0, y0, mw, mh) = frect(crate::ui::MAKEPKG_SIZE, w, h);
         if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 {
             let idx = (row - (y0 + 2)) as usize;
             app.makepkg_modal = None;
@@ -243,7 +241,7 @@ fn click_makepkg(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 }
 
 fn click_destroy(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.destroy_project_modal.is_some() { if !in_box(col, row, mrect(62, 42, w, h)) { app.destroy_project_modal = None; } return true; }
+    if app.destroy_project_modal.is_some() { if !in_box(col, row, mrect_pct(crate::ui::DESTROY_PCT, w, h)) { app.destroy_project_modal = None; } return true; }
     false
 }
 
@@ -264,7 +262,7 @@ fn click_pending(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 
 fn click_crates(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if let Some((rows, _, _)) = app.crates_modal.clone() {
-        let (x0, y0, mw, mh) = mrect(80, 56, w, h);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::CRATES_PCT, w, h);
         if !in_box(col, row, (x0, y0, mw, mh)) { app.crates_modal = None; return true; }
         if row >= y0 + 3 {
             let idx = (row - (y0 + 3)) as usize;
@@ -300,7 +298,7 @@ fn click_startup(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 
 fn click_dir_picker(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if let Some((_, ref items, ref mut cur)) = app.dir_picker {
-        let (x0, y0, mw, mh) = mrect(64, 68, w, h);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::DIR_PICKER_PCT, w, h);
         if !in_box(col, row, (x0, y0, mw, mh)) { app.dir_picker = None; return true; }
         if row > y0 && row + 1 < y0 + mh { let idx = (row - y0 - 1) as usize; if let Some((_, next_p)) = items.get(idx).cloned() { *cur = idx; app.load_dir_picker(next_p); } }
         return true;
@@ -310,7 +308,7 @@ fn click_dir_picker(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 
 fn click_config(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if let Some((ref mut cat, ref mut sel_row)) = app.config_modal {
-        let (x0, y0, mw, mh) = mrect(74, 46, w, h);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::CONFIG_PCT, w, h);
         if !in_box(col, row, (x0, y0, mw, mh)) { app.config_modal = None; return true; }
         let ry = row.saturating_sub(y0 + 1);
         if col < x0 + 18 { if ry <= 4 { *cat = ry as usize; *sel_row = 0; } }
@@ -326,10 +324,10 @@ fn click_config(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 
 fn click_git(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if let Some((tab, ed, _, _)) = app.git_dialog.clone() {
-        if ed && tab == GitTab::Commit { let (ex0, ey0, emw, emh) = mrect(72, 44, w, h); if !in_box(col, row, (ex0, ey0, emw,
+        if ed && tab == GitTab::Commit { let (ex0, ey0, emw, emh) = mrect_pct(crate::ui::EDITOR_PCT, w, h); if !in_box(col, row, (ex0, ey0, emw,
             emh)) { if app.commit_cursor >= app.saved_commits.len() { app.commit_cursor = app.saved_commits.len().saturating_sub(1); } app.git_dialog = Some((GitTab::Commit, false, String::new(), 0));
             } return true; }
-        let (x0, y0, mw, mh) = mrect(84, 66, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.git_dialog = None; return true; }
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::GIT_PCT, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.git_dialog = None; return true; }
         let ry = row.saturating_sub(y0 + 1) as usize;
         if git_tab_click(app, col, x0, ry) {}
         else if !ed {
@@ -397,10 +395,10 @@ fn click_archive(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 
 fn click_export(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if app.modal == Some(crate::app::Modal::Export) {
-        let (x0, y0, mw, mh) = mrect(66, 74, w, h);
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::EXPORT_PCT, w, h);
         if row + 1 == y0 + mh && col >= x0 && col < x0 + mw {
             app.include_directives = !app.include_directives;
-        } else if let Some(idx) = list_modal_index(col, row, w, h, (66, 74, app.nodes.len(), app.export_cursor, 1)) {
+        } else if let Some(idx) = list_modal_index(col, row, w, h, (crate::ui::EXPORT_PCT, app.nodes.len(), app.export_cursor, 1)) {
             app.export_cursor = idx;
             app.toggle_export_check(idx);
         } else if !in_box(col, row, (x0, y0, mw, mh)) {
@@ -411,15 +409,15 @@ fn click_export(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 }
 
 fn click_log(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.modal == Some(crate::app::Modal::Log) { if let Some(idx) = list_modal_index(col, row, w, h, (86, 76, app.cmd_logs.len(), app.log_cursor, 3)) { app.log_cursor = idx; app.toggle_log_expand(None);
-        } else if !in_box(col, row, mrect(86, 76, w, h)) { app.modal = None; app.log_expanded = None; app.log_scroll = 0; app.unseen_logs.clear(); } return true; }
+    if app.modal == Some(crate::app::Modal::Log) { if let Some(idx) = list_modal_index(col, row, w, h, (crate::ui::LOG_PCT, app.cmd_logs.len(), app.log_cursor, 3)) { app.log_cursor = idx; app.toggle_log_expand(None);
+        } else if !in_box(col, row, mrect_pct(crate::ui::LOG_PCT, w, h)) { app.modal = None; app.log_expanded = None; app.log_scroll = 0; app.unseen_logs.clear(); } return true; }
     false
 }
 
 fn click_cargo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if app.modal == Some(crate::app::Modal::Cargo) {
         if app.cargo_output.is_some() {
-            let (x0, y0, mw, mh) = mrect(78, 74, w, h); let ok = app.cargo_output.as_ref().map(|(_, ok, _)| *ok).unwrap_or(false) && app.cargo_running.is_none();
+            let (x0, y0, mw, mh) = mrect_pct(crate::ui::CARGO_OUT_PCT, w, h); let ok = app.cargo_output.as_ref().map(|(_, ok, _)| *ok).unwrap_or(false) && app.cargo_running.is_none();
             if app.cargo_running.is_none() && row + 1 == y0 + mh && col >= x0 && col < x0 + mw {
                 if let Some((c, _, out)) = app.cargo_output.clone() {
                     let can_fix = !ok && crate::autofix::repair_cargo_error(&out, &c).is_some();
@@ -457,7 +455,7 @@ fn click_cargo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
             }
             
         } else {
-            let (mw, mh) = (56u16.min(w.saturating_sub(4)), 12u16.min(h.saturating_sub(2))); let (x0, y0) = ((w.saturating_sub(mw)) / 2, (h.saturating_sub(mh)) / 2);
+            let (x0, y0, mw, mh) = frect(crate::ui::CARGO_SIZE, w, h);
             if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; app.run_selected_cargo(); }
             else if !in_box(col, row, (x0, y0, mw, mh)) { app.modal = None; }
         }
@@ -467,11 +465,11 @@ fn click_cargo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
 }
 
 fn click_todo(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.modal == Some(crate::app::Modal::Todo) { if let Some(idx) = list_modal_index(col, row, w, h, (68, 52, app.todo_items.len(), app.todo_cursor, 3)) { app.todo_cursor = idx; } else if !in_box(col, row, mrect(68, 52, w, h)) { app.modal = None; } return true; }
+    if app.modal == Some(crate::app::Modal::Todo) { if let Some(idx) = list_modal_index(col, row, w, h, (crate::ui::TODO_PCT, app.todo_items.len(), app.todo_cursor, 3)) { app.todo_cursor = idx; } else if !in_box(col, row, mrect_pct(crate::ui::TODO_PCT, w, h)) { app.modal = None; } return true; }
     false
 }
 
 fn click_clip(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.clip_viewer.is_some() { let (x0, y0, mw, mh) = mrect(76, 72, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.clip_viewer = None; } return true; }
+    if app.clip_viewer.is_some() { let (x0, y0, mw, mh) = mrect_pct(crate::ui::CLIP_PCT, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.clip_viewer = None; } return true; }
     false
 }

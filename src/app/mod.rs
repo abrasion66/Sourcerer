@@ -311,11 +311,12 @@ impl App {
     }
 
     pub fn rollback_crates(&mut self) {
-        if let Some((tb, lb)) = self.crates_backup.take() {
-            let _ = std::fs::write(self.root_dir.join("Cargo.toml"), tb);
-            let _ = std::fs::write(self.root_dir.join("Cargo.lock"), lb);
+        if let Some((tb, lb)) = self.crates_backup.clone() {
+            let ok_t = std::fs::write(self.root_dir.join("Cargo.toml"), tb).is_ok();
+            let ok_l = std::fs::write(self.root_dir.join("Cargo.lock"), lb).is_ok();
+            if ok_t && ok_l { self.crates_backup = None; }
             self.refresh_view();
-            self.status_message = "↩ Rollback crates : Cargo.toml + Cargo.lock restaurés".into();
+            self.status_message = if ok_t && ok_l { "↩ Rollback crates : Cargo.toml + Cargo.lock restaurés".into() } else { "✗ Rollback crates incomplet, backup conservé".into() };
         }
     }
 }

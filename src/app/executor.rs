@@ -27,8 +27,8 @@ impl App {
         let mut hit = Vec::new();
         for (p, old) in snap {
             if !old.is_empty() && fs::read(p).map(|c| c.iter().all(u8::is_ascii_whitespace) || (old.len() > 100 && c.len() * 2 < old.len())).unwrap_or(true) {
-                let _ = fs::write(p, old);
-                if let Some(n) = p.strip_prefix(&self.root_dir).ok().map(|x| x.as_os_str()).or_else(|| p.file_name()) { hit.push(n.to_string_lossy().into_owned()); }
+                let restored = fs::write(p, old).is_ok();
+                if let Some(n) = p.strip_prefix(&self.root_dir).ok().map(|x| x.as_os_str()).or_else(|| p.file_name()) { let name = n.to_string_lossy().into_owned(); hit.push(if restored { name } else { format!("{name} (restauration impossible)") }); }
             }
         }
         if hit.is_empty() { None } else { Some(hit.join(", ")) }

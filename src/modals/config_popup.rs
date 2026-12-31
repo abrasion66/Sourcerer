@@ -20,7 +20,7 @@ pub fn render_config_popup(frame: &mut Frame, app: &App, cat: usize, row: usize)
     } else {
         Theme::tree_file()
     })))).collect();
-    let r_col = render_two_col_modal(frame, (74, 46), 18, " ⚙ Config ", true, left_items);
+    let r_col = render_two_col_modal(frame, crate::ui::CONFIG_PCT, 18, " ⚙ Config ", true, left_items);
     let mut right = vec![Line::from("")];
     let short_p = |path: &std::path::Path| {
         let max_d = r_col.width.saturating_sub(30) as usize;

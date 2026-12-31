@@ -273,11 +273,18 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
         term.draw(|f| ui::render(f, app))?;
         if event::poll(Duration::from_millis(50))? {
             let (tw, th) = term.size().map(|s| (s.width, s.height)).unwrap_or((100, 30));
-            match event::read()? {
-                Event::Mouse(me) => { input::handle_mouse(app, me, tw, th); }
-                Event::Key(k) => { if k.kind == crossterm::event::KeyEventKind::Release { app.restore_hold = None; app.git_hold = None; } input::handle_key(app, k); }
-                _ => {}
+            let mut pending_move = None;
+            loop {
+                match event::read()? {
+                    Event::Mouse(me) if matches!(me.kind, crossterm::event::MouseEventKind::Moved) => { pending_move = Some(me); }
+                    Event::Mouse(me) => { if let Some(pm) = pending_move.take() { input::handle_mouse(app, pm, tw, th); } input::handle_mouse(app, me, tw, th); }
+                    Event::Key(k) => { if let Some(pm) = pending_move.take() { input::handle_mouse(app, pm, tw, th); }
+                        if k.kind == crossterm::event::KeyEventKind::Release { app.restore_hold = None; app.git_hold = None; } input::handle_key(app, k); }
+                    _ => {}
+                }
+                if !event::poll(Duration::ZERO)? { break; }
             }
+            if let Some(pm) = pending_move { input::handle_mouse(app, pm, tw, th); }
         }
     }
     Ok(())
