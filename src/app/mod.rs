@@ -1,3 +1,6 @@
+//! Etat central App et actions generales.
+//! Piege : active_modal et has_blocking_modal decident qui recoit
+//! les touches et les clics, toute nouvelle modale doit y figurer.
 mod archive;
 mod cargo_runner;
 mod executor;
@@ -30,7 +33,7 @@ pub struct TreeNode { pub path: PathBuf, pub name: String, pub stem: String, pub
 pub type DirPickerState = (PathBuf, Vec<(String, PathBuf)>, usize);
 pub struct App {
     pub root_dir: PathBuf, pub nodes: Vec<TreeNode>, pub selected_index: usize, pub active_pane: ActivePane,
-    pub modal: Option<Modal>, pub confirm_quit: bool, pub confirm_cancel_cargo: bool, pub confirm_delete: Option<PathBuf>, pub destroy_project_modal: Option<(String, usize)>, pub makepkg_modal: Option<usize>,
+    pub modal: Option<Modal>, pub confirm_quit: bool, pub confirm_cancel_cargo: bool, pub confirm_delete: Option<PathBuf>, pub destroy_project_modal: Option<(String, usize)>, pub makepkg_modal: Option<usize>, pub makepkg_last: usize,
     pub cargo_cursor: usize, pub cargo_output: Option<(String, bool, String)>,
     pub cargo_scroll: usize, pub cargo_running: Option<String>, pub cargo_rx: Option<Receiver<CargoMsg>>, pub cargo_abort: Option<Arc<AtomicBool>>, pub cargo_started: Option<std::time::Instant>,
         pub cargo_verbose: [u8; 4], pub cargo_units: usize, pub cargo_link_started: Option<std::time::Instant>, pub cargo_est_cache: (usize, Option<f64>, usize, f64),
@@ -64,7 +67,7 @@ pub struct App {
     u64)>>,
         pub restore_rx: Option<Receiver<(bool,
     String)>>,
-    pub restore_hold: Option<std::time::Instant>,
+    pub restore_hold: Option<std::time::Instant>, pub cancel_hold: Option<std::time::Instant>, pub cargo_cleanup: Option<std::path::PathBuf>,
         pub git_hold: Option<(crate::git::GitTab,
     std::time::Instant)>,
         pub crates_modal: Option<(Vec<crate::crates_upd::CrateRow>,
@@ -121,7 +124,7 @@ impl App {
     pub fn new(root_dir: PathBuf) -> Self {
         let mut app = Self {
             root_dir, nodes: Vec::new(), selected_index: 0, active_pane: ActivePane::Tree,
-            modal: None, confirm_quit: false, confirm_cancel_cargo: false, confirm_delete: None, destroy_project_modal: None, makepkg_modal: None,
+            modal: None, confirm_quit: false, confirm_cancel_cargo: false, confirm_delete: None, destroy_project_modal: None, makepkg_modal: None, makepkg_last: 0,
             cargo_cursor: 0, cargo_output: None, cargo_scroll: 0, cargo_running: None, cargo_rx: None, cargo_abort: None, cargo_started: None, cargo_verbose: [1, 1, 1, 1], cargo_units: 0, cargo_link_started: None, cargo_est_cache: (0, None, 0, 0.0),
             tick: 0, self_exec_after_build: false, self_exec_now: false, open_tui_editor: false,
             todo_scroll: 0, todo_items: Vec::new(), todo_cursor: 0, todo_edit: None, cmd_logs: Vec::new(), unseen_logs: HashSet::new(), log_cursor: 0, log_expanded: None, log_scroll: 0,
@@ -144,7 +147,7 @@ impl App {
             dir_picker_target: 0,
             archive_rx: None,
             restore_rx: None,
-            restore_hold: None,
+            restore_hold: None, cancel_hold: None, cargo_cleanup: None,
             git_hold: None,
             crates_modal: None,
             crates_rx: None,
@@ -175,7 +178,7 @@ impl App {
             last_replayed_norm: None,
             force_next: false,
         };
-        let (sm, af, al, ad, pd, ed, vb, ghu, last_p) = clipboard::load_config(); app.github_user = ghu;
+        let (sm, af, al, ad, pd, ed, vb, ghu, last_p, mkp) = clipboard::load_config(); app.makepkg_last = mkp; app.github_user = ghu;
         app.sound_mode = sm; app.archive_fmt = af; app.archive_lvl = al; app.archive_dir = ad; app.projects_dir = pd; app.export_dir = ed; app.cargo_verbose = vb;
         app.refresh_projects_cache();
         if let Some(lp) = clipboard::load_last_project().or(last_p).filter(|d| d.join("Cargo.toml").is_file()) {
@@ -187,7 +190,7 @@ impl App {
             app.startup_picker = Some(app.projects_cache.iter().position(|(_, d)| *d == app.root_dir).unwrap_or(0));
         } let proj = app.project_bin_name();
         app.cmd_logs = Self::load_persisted_logs(&proj);
-        app.todo_items = clipboard::load_lines("todo", &proj);
+        app.todo_items = clipboard::load_lines("todo", &proj); app.ensure_update_todo();
         app.saved_commits = clipboard::load_lines("commits", &proj);
         app.refresh_view();
         app.refresh_last_archive();
@@ -289,7 +292,7 @@ impl App {
         self.git_dialog = Some((r0, false, String::new(), 0));
         self.menu_open = None;
     }
-    pub fn save_cfg(&self) { clipboard::save_config(self.sound_mode, &self.archive_fmt, self.archive_lvl, clipboard::ConfigPaths { archive: &self.archive_dir, projects: &self.projects_dir, export: &self.export_dir }, self.cargo_verbose, &self.github_user, &self.root_dir); }
+    pub fn save_cfg(&self) { clipboard::save_config(self.sound_mode, &self.archive_fmt, self.archive_lvl, clipboard::ConfigPaths { archive: &self.archive_dir, projects: &self.projects_dir, export: &self.export_dir }, self.cargo_verbose, &self.github_user, &self.root_dir, self.makepkg_last); }
     pub fn set_sound_mode(&mut self, mode: u8) { self.sound_mode = mode % 4; self.save_cfg(); self.status_message = format!("Cloche : {}", Self::sound_modes()[self.sound_mode as usize]); }
     pub fn open_crates_modal(&mut self) { self.close_all_modals(); self.crates_modal = Some((Vec::new(), 0, 0)); self.crates_rx = Some(crate::crates_upd::spawn_fetch(self.root_dir.clone())); }
     pub fn apply_crate_plan(&mut self) {

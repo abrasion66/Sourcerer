@@ -1,3 +1,8 @@
+//! Execution des commandes BIP recues par le presse-papiers.
+//! Pieges : pending_cmd capture toutes les touches tant qu'elle est
+//! active, Entree valide, Echap annule. Le bouclier RAM peut
+//! restaurer un fichier modifie, voir la balise FORCE. Les prefixes
+//! de balise sont retires ici pour le journal, garder la liste a jour.
 use super::{ActivePane, App, ClipTab, CmdLog};
 use crate::clipboard;
 use std::fs;
@@ -42,7 +47,8 @@ impl App {
                 .or_else(|| tr_cmd.strip_prefix("BIP RETOUR COMMANDE #")
                 .or_else(|| tr_cmd.strip_prefix("BIP RETOUR DIFF #")
                 .or_else(|| tr_cmd.strip_prefix("BIP RETOUR #"))))))
-                .or_else(|| tr_cmd.strip_prefix("BIP #")) {
+                .or_else(|| tr_cmd.strip_prefix("BIP RELANCER #"))
+        .or_else(|| tr_cmd.strip_prefix("BIP #")) {
             if let Some((ttl, code)) = rest.split_once(char::from(10)) { (Some(ttl.trim()), code.trim()) }
             else { (None, cmd.trim()) }
         } else { (None, tr_cmd) };
@@ -90,7 +96,7 @@ impl App {
         
         let snap = self.snap_ram();
         let t0 = std::time::Instant::now();
-        match Command::new("fish").args(["-c", &clean]).current_dir(&self.root_dir).output() {
+        match Command::new("fish").args(["-c", &clean]).current_dir(&self.root_dir).env("CARGO_TARGET_DIR", clipboard::target_dir(&self.project_bin_name())).output() {
             Ok(out) => {
                 let filt = |b: &[u8]| String::from_utf8_lossy(b).lines().filter(|l| !l.trim_start().starts_with("Fresh ")).collect::<Vec<_>>().join(std::str::from_utf8(&[10]).unwrap_or(""));
                 let (stdout, stderr) = (filt(&out.stdout).trim().to_string(), filt(&out.stderr).trim().to_string());

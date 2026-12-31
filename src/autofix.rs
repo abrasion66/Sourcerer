@@ -1,3 +1,6 @@
+//! Reparation automatique des commandes et erreurs cargo.
+//! Piege : ne jamais modifier une commande de lecture, les tests
+//! en bas du fichier verrouillent les cas connus, les completer.
 pub fn extract_cmd(detail: &str) -> String {
     let sep = "\n\nSortie :";
     for tag in ["Corrigée :", "Commande :"] {

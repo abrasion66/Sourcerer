@@ -1,3 +1,4 @@
+//! Couleurs et styles, source unique pour tout le rendu.
 use ratatui::style::{Color, Modifier, Style};
 pub struct Theme;
 impl Theme {

@@ -1,3 +1,5 @@
+//! Arbre de fichiers, navigation et defilements.
+//! Piege : garder curseur et scroll coherents apres rebuild_tree.
 use super::{ActivePane, App, TreeNode};
 use std::fs;
 use std::path::Path;

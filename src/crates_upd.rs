@@ -1,3 +1,6 @@
+//! Verification des mises a jour de crates et ecriture Cargo.toml.
+//! Piege : verifier l'ecriture reelle avant d'annoncer le succes,
+//! rollback prevu si le check echoue apres mise a jour.
 use crate::theme::Theme;
 use crate::ui::centered_rect;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout};

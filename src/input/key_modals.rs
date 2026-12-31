@@ -1,3 +1,6 @@
+//! Touches de chaque modale, une fonction par modale.
+//! Piege : ordre des branches dans key_cargo, R relance sauf
+//! apres un build reussi ou R lance le binaire.
 use super::{config_cat_rows, cycle, edit_line_key};
 use crate::git::GitTab;
 use crate::app::App;
@@ -84,7 +87,7 @@ fn key_destroy(app: &mut App, k: KeyEvent) -> bool {
 }
 
 fn key_confirm_cancel(app: &mut App, k: KeyEvent) -> bool {
-    if app.confirm_cancel_cargo { match k.code { KeyCode::Enter | KeyCode::Char('o' | 'O' | 'y' | 'Y') => app.cancel_cargo(), _ => { app.confirm_cancel_cargo = false; } } return true; }
+    if app.confirm_cancel_cargo { match k.code { KeyCode::Char(' ') => { app.cancel_hold.get_or_insert_with(std::time::Instant::now); } _ => { app.confirm_cancel_cargo = false; app.cancel_hold = None; } } return true; }
     false
 }
 

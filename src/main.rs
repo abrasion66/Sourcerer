@@ -1,3 +1,6 @@
+//! Boucle principale, evenements, commandes du presse-papiers.
+//! Pieges : deduplication par hash, une commande deja lancee ne
+//! repart pas seule, balise de relance prevue. Une seule instance.
 mod app; mod package; mod autofix; mod crates_upd; mod git; mod clipboard; mod estimation; mod input; mod modals; mod theme; mod ui; mod splash_info;
 use app::{App, CargoMsg};
 use clipboard::ClipEvent;
@@ -58,7 +61,7 @@ fn acquire_single_instance() -> bool {
 
 fn self_exec_sourcerer(root_dir: &Path) {
     let _ = std::fs::remove_file(lock_path());
-    let dbg = root_dir.join("target/debug/sourcerer"); let rel = root_dir.join("target/".to_string()+"release/sourcerer");
+    let dbg = clipboard::target_dir("sourcerer").join("debug/sourcerer"); let rel = clipboard::target_dir("sourcerer").join("release/sourcerer");
     let bin = [dbg, rel].into_iter().filter(|p| p.is_file()).max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).or_else(|| env::current_exe().ok().filter(|p| p.is_file()));
     if let Some(bin) = bin {
         restore_terminal();
@@ -87,13 +90,15 @@ fn ensure_terminal() {
     }
 }
 
+fn cleanup_ram_leftovers() -> usize { let running = Command::new("pgrep").args(["-f", "makepkg_"]).stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false); let mut n = 0; if let Ok(rd) = std::fs::read_dir(clipboard::ram_dir()) { for e in rd.flatten() { let name = e.file_name().to_string_lossy().into_owned(); let stale = name.starts_with("sourcerer_restore_") || (name.starts_with("makepkg_") && !running); if stale && std::fs::remove_dir_all(e.path()).is_ok() { n += 1; } } } n }
+
 fn main() -> io::Result<()> {
     ensure_terminal();
     if !acquire_single_instance() {
         eprintln!("Sourcerer est déjà en cours d'exécution.");
         return Ok(());
     }
-    let mut app = App::new(env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let cleaned = cleanup_ram_leftovers(); let mut app = App::new(env::current_dir().unwrap_or_else(|_| PathBuf::from("."))); if cleaned > 0 { app.status_message = format!("Résidus RAM nettoyés : {cleaned} dossier(s)"); app.splash_info.positive(format!("Résidus RAM nettoyés : {cleaned}")); }
     clipboard::clear();
     let clip_rx = clipboard::spawn_watcher();
     let orig_hook = std::panic::take_hook();
@@ -124,14 +129,14 @@ fn poll_git(app: &mut App) {
 
 fn poll_crates(app: &mut App) {
     if let Some(ref rx) = app.crates_info_rx {
-        if let Ok((title, body)) = rx.try_recv() { app.crates_info_rx = None; app.crates_info = Some((title, body, 0)); }
+        if let Ok((title, body)) = rx.try_recv() { app.crates_info_rx = None; if app.crates_modal.is_some() { app.crates_info = Some((title, body, 0)); } }
     }
     if let Some(ref rx) = app.crates_rx {
         if let Ok(rows) = rx.try_recv() {
             app.crates_rx = None;
             let (cur, col) = app.crates_modal.as_ref().map(|(_, c, cl)| (*c, *cl)).unwrap_or((0, 0));
             let max_idx = rows.len().saturating_sub(1);
-            let idx=cur.min(max_idx); let col=if col==0 { rows.get(idx).map(|r| if r.minor_upd.is_some() {1} else if r.major_bump.is_some() {2} else {0}).unwrap_or(0) } else {col}; app.crates_modal = Some((rows, idx, col));
+            let idx=cur.min(max_idx); let col=if col==0 { rows.get(idx).map(|r| if r.minor_upd.is_some() {1} else if r.major_bump.is_some() {2} else {0}).unwrap_or(0) } else {col}; if app.crates_modal.is_some() { app.crates_modal = Some((rows, idx, col)); }
         }
     }
 }
@@ -211,12 +216,12 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             match ev {
                 ClipEvent::ValidCommand { hash, cmd } => {
                     if let Some(cargo_cmd) = App::contains_cargo_cmd(&cmd) {
-                        let auto_ok = cargo_cmd.starts_with("cargo clippy") || cargo_cmd.starts_with("cargo test") || cargo_cmd.starts_with("cargo check");
-                        if auto_ok && app.cargo_running.is_none() && !app.handled_hashes.contains(&hash) {
+                        let relancer = cmd.trim_start().starts_with("BIP RELANCER"); let auto_ok = cargo_cmd.starts_with("cargo clippy") || cargo_cmd.starts_with("cargo test") || cargo_cmd.starts_with("cargo check");
+                        if auto_ok && app.cargo_running.is_none() && (relancer || !app.handled_hashes.contains(&hash)) {
                             app.handled_hashes.insert(hash); clipboard::save_hash(hash);
-                            app.cargo_return_pending = cmd.trim_start().starts_with("BIP RETOUR");
+                            app.cargo_return_pending = relancer || cmd.trim_start().starts_with("BIP RETOUR");
                             app.launch_custom_cargo(cargo_cmd);
-                        } else if auto_ok && app.cargo_running.is_some() && !app.handled_hashes.contains(&hash) { app.status_message = format!("Cargo en cours, recopie apres : {cargo_cmd}"); } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
+                        } else if auto_ok && app.cargo_running.is_some() && !app.handled_hashes.contains(&hash) { app.status_message = format!("Cargo en cours, recopie apres : {cargo_cmd}"); } else if auto_ok && app.cargo_running.is_none() { app.status_message = "Deja lance : BIP RELANCER pour relancer".into(); } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
                             app.pending_cmd = Some((hash, cmd)); app.status_message = format!("Confirmer : {cargo_cmd} ?"); play_alert_sound(app.sound_mode, false);
                         }
                     }
@@ -246,6 +251,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                 if let Some((s, _)) = app.preview_sel { app.preview_sel = Some((s, end_idx)); }
             }
         }
+        if let Some(t0) = app.cancel_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.cancel_hold = None; app.cancel_cargo(); } }
         if let Some(t0) = app.restore_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.restore_hold = None; app.git_hold = None; app.restore_selected_archive(); } }
         if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None;
             match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => {
@@ -279,7 +285,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                     Event::Mouse(me) if matches!(me.kind, crossterm::event::MouseEventKind::Moved) => { pending_move = Some(me); }
                     Event::Mouse(me) => { if let Some(pm) = pending_move.take() { input::handle_mouse(app, pm, tw, th); } input::handle_mouse(app, me, tw, th); }
                     Event::Key(k) => { if let Some(pm) = pending_move.take() { input::handle_mouse(app, pm, tw, th); }
-                        if k.kind == crossterm::event::KeyEventKind::Release { app.restore_hold = None; app.git_hold = None; } input::handle_key(app, k); }
+                        if k.kind == crossterm::event::KeyEventKind::Release { app.restore_hold = None; app.git_hold = None; app.cancel_hold = None; } input::handle_key(app, k); }
                     _ => {}
                 }
                 if !event::poll(Duration::ZERO)? { break; }

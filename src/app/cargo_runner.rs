@@ -1,3 +1,6 @@
+//! Lancement des commandes cargo et affichage du resultat.
+//! Pieges : ne jamais annoncer un succes sans verifier le code
+//! de retour. cargo run sur Sourcerer devient build puis relance.
 use super::{App, CargoMsg};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -35,7 +38,7 @@ impl App {
         self.cargo_output = None;
         self.cargo_running = None;
         self.cargo_rx = None;
-        let exe = self.root_dir.join("target/debug").join(&bin);
+        let exe = crate::clipboard::target_dir(&bin).join("debug").join(&bin);
         let run_cmd = if exe.is_file() { exe.display().to_string() } else { "cargo run".into() };
         match Self::spawn_fish_bg(&run_cmd, &self.root_dir) {
             Ok(_) => self.status_message = format!("▶ Exécution lancée : {bin}"),
@@ -64,28 +67,28 @@ impl App {
         if self.cargo_running.is_some() { return; }
         self.self_exec_after_build = self_after;
         let dir = self.root_dir.clone();
-        let (tx, rx) = mpsc::channel(); let abort = Arc::new(AtomicBool::new(false)); self.cargo_abort = Some(abort.clone());
+        let cleanup = self.cargo_cleanup.take(); let (tx, rx) = mpsc::channel(); let abort = Arc::new(AtomicBool::new(false)); self.cargo_abort = Some(abort.clone());
         self.close_all_modals();
         self.modal = Some(crate::app::Modal::Cargo);
         self.cargo_running = Some(cmd.clone());
         self.cargo_started = Some(std::time::Instant::now());
         self.cargo_units = 0;
         self.cargo_link_started = None;
-        let proj_bin = self.project_bin_name();
+        let proj_bin = self.project_bin_name(); let tgt = crate::clipboard::target_dir(&proj_bin);
         self.cargo_est_cache = crate::estimation::snapshot_for_build(&self.root_dir, &proj_bin);
         self.cargo_output = Some((cmd.clone(), true, String::new()));
         self.cargo_rx = Some(rx);
         self.cargo_scroll = 0;
         self.status_message = format!("En cours : {cmd}...");
         std::thread::spawn(move || {
-            let Ok(mut child) = Command::new("fish").args(["-c", &cmd]).current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
+            use std::os::unix::process::CommandExt; let mut command = Command::new("fish"); command.args(["-c", &cmd]).current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).env("CARGO_TARGET_DIR", &tgt); let Ok(mut child) = command.spawn() else {
                 let _ = tx.send(CargoMsg::Line("Erreur lancement fish".into())); let _ = tx.send(CargoMsg::Done(false)); return;
             };
             let proj = format!("Compiling {proj_bin} ");
             let h1 = child.stdout.take().map(|o| read_cargo_lines(o, tx.clone(), proj.clone()));
             let h2 = child.stderr.take().map(|e| read_cargo_lines(e, tx.clone(), proj));
             let ok = loop {
-                if abort.load(Ordering::Relaxed) { let _ = child.kill(); let _ = child.wait(); break false; }
+                if abort.load(Ordering::Relaxed) { let _ = Command::new("kill").args(["-9", &format!("-{}", child.id())]).status(); let _ = child.kill(); let _ = child.wait(); if let Some(dir) = &cleanup { let _ = std::fs::remove_dir_all(dir); } break false; }
                 match child.try_wait() { Ok(Some(s)) => break s.success(), Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)), Err(_) => break false }
             };
             if let Some(h) = h1 { let _ = h.join(); }

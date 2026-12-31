@@ -1,3 +1,5 @@
+//! Bandeau d'information temporaire, positif, negatif, arc-en-ciel.
+//! Piege : le negatif attend un clic, les autres s'expirent seuls.
 use crate::theme::Theme;
 use ratatui::{layout::{Alignment, Rect}, style::{Color, Modifier, Style}, text::{Line, Span}, widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap}, Frame};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

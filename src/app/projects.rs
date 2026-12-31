@@ -1,3 +1,5 @@
+//! Liste des projets et bascule de projet courant.
+//! Piege : switch_project reinitialise l'etat lie a l'ancien projet.
 use super::App;
 use crate::clipboard;
 use std::fs;
@@ -36,7 +38,7 @@ impl App {
         self.unseen_logs.clear();
         self.log_cursor = 0;
         self.log_expanded = None;
-        self.todo_items = clipboard::load_lines("todo", &proj);
+        self.todo_items = clipboard::load_lines("todo", &proj); self.ensure_update_todo();
         self.todo_cursor = 0;
         self.saved_commits = clipboard::load_lines("commits", &proj);
         self.commit_cursor = 0;

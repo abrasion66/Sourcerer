@@ -1,3 +1,6 @@
+//! Appels git et analyse de la sortie status.
+//! Piege : set_remote peut echouer, toujours verifier le retour
+//! avant d'afficher un succes a l'utilisateur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitTab { Init, Status, Commit, Push, Pull, Log, Guide }
 

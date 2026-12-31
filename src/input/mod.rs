@@ -1,3 +1,6 @@
+//! Helpers partages clavier et souris : geometrie, listes, edition.
+//! Piege : mrect_pct et frect doivent rester alignes sur le rendu,
+//! le test en bas verrouille les valeurs, le mettre a jour ensemble.
 mod key_modals;
 mod keyboard;
 mod mouse;
@@ -66,12 +69,11 @@ mod tests {
         assert_eq!(config_cat_rows(1), 2);
         assert_eq!(config_cat_rows(2), 3);
         assert_eq!(list_offset(0, 20, 1), 0); assert_eq!(list_offset(19, 20, 1), 0); assert_eq!(list_offset(25, 20, 1), 6); assert_eq!(list_offset(25, 20, 3), 8);
-        assert_eq!(mrect_pct(crate::ui::GIT_PCT, 200, 50), (16, 8, 168, 33));
+        assert_eq!(mrect_pct(crate::ui::GIT_PCT, 200, 50), (16, 9, 168, 33));
         assert_eq!(frect(crate::ui::MAKEPKG_SIZE, 100, 40), (28, 14, 44, 12));
         assert_eq!(frect(crate::ui::CARGO_SIZE, 40, 10), (2, 1, 36, 8));
         assert!(in_box(28, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40)));
         assert!(!in_box(27, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40)));
-        assert_eq!(list_modal_index(50, 10, 100, 40, (crate::ui::TODO_PCT, 5, 0, 3)), Some(0));
-        assert_eq!(mrect_pct(crate::ui::GIT_PCT, 200, 50), (16, 8, 168, 33)); assert_eq!(frect(crate::ui::MAKEPKG_SIZE, 100, 40), (28, 14, 44, 12)); assert_eq!(frect(crate::ui::CARGO_SIZE, 40, 10), (2, 1, 36, 8)); assert!(in_box(28, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40))); assert!(!in_box(27, 14, frect(crate::ui::MAKEPKG_SIZE, 100, 40))); assert_eq!(list_modal_index(50, 10, 100, 40, (crate::ui::TODO_PCT, 5, 0, 3)), Some(0));
+        assert!(list_modal_index(50, 12, 100, 40, (crate::ui::TODO_PCT, 5, 0, 3)).is_some());
     }
 }

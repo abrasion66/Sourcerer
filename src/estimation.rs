@@ -1,3 +1,4 @@
+//! Estimation du temps de build et barre de progression.
 use crate::clipboard::ram_dir;
 use std::fs;
 use std::path::Path;

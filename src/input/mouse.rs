@@ -1,3 +1,7 @@
+//! Clics, survol et molette. La geometrie des modales vient des
+//! constantes de ui.rs, ne jamais recopier les pourcentages ici.
+//! Pieges : le picker de demarrage ignore la souris, clavier seul.
+//! Une modale ouverte avale les clics destines a l'arriere-plan.
 use super::{config_cat_rows, cycle, dropdown_bounds, in_box, list_modal_index, list_offset, frect, mrect_pct, paste_into, top_item_at};
 use crate::app::{ActivePane, App};
 use crate::git::GitTab;
@@ -7,6 +11,7 @@ fn git_tab_click(app: &mut App, col: u16, x0: u16, ry: usize) -> bool { if col >
     if let Some(&nt) = GitTab::ALL.get(ry) { app.git_select_tab(nt); } true }
 
 pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
+    if app.startup_picker.is_some() { return; }
     if matches!(me.kind, MouseEventKind::Down(MouseButton::Left)) && app.splash_info.close_negative() { return; }
     match me.kind {
         MouseEventKind::Down(MouseButton::Left) => { app.preview_sel = None; app.preview_drag_dir = 0; handle_click(app, me.column, me.row, tw, th); }
@@ -23,7 +28,7 @@ pub fn handle_mouse(app: &mut App, me: MouseEvent, tw: u16, th: u16) {
                 app.preview_sel = Some(match app.preview_sel { Some((s, _)) => (s, idx), None => (idx, idx) });
             } else { app.preview_drag_dir = 0; }
         }
-        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None; app.git_hold = None; app.preview_drag_dir = 0;
+        MouseEventKind::Up(MouseButton::Left) => { app.restore_hold = None; app.git_hold = None; app.cancel_hold = None; app.preview_drag_dir = 0;
             if let Some((a, b)) = app.preview_sel {
                 let (lo, hi) = (a.min(b), a.max(b));
                 let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
@@ -179,7 +184,6 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
     if click_pending(app, col, row, w, h) { return; }
     if click_crates(app, col, row, w, h) { return; }
     if click_menu(app, col, row, w, h) { return; }
-    if click_startup(app, col, row, w, h) { return; }
     if click_dir_picker(app, col, row, w, h) { return; }
     if click_config(app, col, row, w, h) { return; }
     if click_git(app, col, row, w, h) { return; }
@@ -208,7 +212,7 @@ fn handle_click(app: &mut App, col: u16, row: u16, w: u16, h: u16) {
 
 
 fn click_confirm_cancel(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect_pct(crate::ui::CANCEL_CARGO_PCT, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_cargo(); } else { app.confirm_cancel_cargo = false; } return true; }
+    if app.confirm_cancel_cargo { let (x0, y0, mw, mh) = mrect_pct(crate::ui::CANCEL_CARGO_PCT, w, h); if in_box(col, row, (x0, y0, mw, mh)) && col < x0 + mw / 2 { app.cancel_hold.get_or_insert_with(std::time::Instant::now); } else { app.confirm_cancel_cargo = false; app.cancel_hold = None; } return true; }
     false
 }
 
@@ -289,12 +293,6 @@ fn click_menu(app: &mut App, col: u16, row: u16, _w: u16, _h: u16) -> bool {
     false
 }
 
-fn click_startup(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
-    if app.startup_picker.is_some() { let (x0, y0, mw, mh) = crate::modals::startup_picker_box(app, w, h);
-        if col > x0 && col + 1 < x0 + mw && row >= y0 + 8 && row + 1 < y0 + mh { let idx = (row - y0 - 8) as usize; if let Some((_, dir)) = app.projects_cache.get(idx).cloned() { app.startup_picker = None;
-        app.switch_project(dir); } } return true; }
-    false
-}
 
 fn click_dir_picker(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if let Some((_, ref items, ref mut cur)) = app.dir_picker {

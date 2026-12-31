@@ -1,3 +1,4 @@
+//! TODO et messages de commit sauvegardes.
 use super::App;
 use crate::clipboard;
 
@@ -20,6 +21,7 @@ fn remove_at_cursor(list: &mut Vec<String>, cursor: &mut usize, kind: &str, proj
 }
 
 impl App {
+    pub fn ensure_update_todo(&mut self) { let proj = self.project_bin_name(); if proj == "sourcerer" && !self.todo_items.iter().any(|m| m == "update") { self.todo_items.push("update".into()); clipboard::save_lines("todo", &proj, &self.todo_items); } }
     pub fn add_todo(&mut self, msg: String) {
         let proj = self.project_bin_name();
         push_unique_item(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj, &msg);
@@ -33,7 +35,7 @@ impl App {
         if self.todo_cursor >= self.todo_items.len() { return; }
         let msg = self.todo_items.remove(self.todo_cursor);
         if self.todo_cursor >= self.todo_items.len() && self.todo_cursor > 0 { self.todo_cursor -= 1; }
-        clipboard::save_lines("todo", &self.project_bin_name(), &self.todo_items);
+        clipboard::save_lines("todo", &self.project_bin_name(), &self.todo_items); self.ensure_update_todo();
         self.add_saved_commit(msg.clone());
         self.open_git_dialog();
         if self.git_is_repo_cache { self.git_dialog = Some((crate::git::GitTab::Push, false, String::new(), 0)); }
@@ -42,10 +44,10 @@ impl App {
     pub fn save_todo_edit(&mut self, is_new: bool, msg: String) {
         let proj = self.project_bin_name();
         if let Some(m) = upsert_item(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj, is_new, &msg) {
-            self.status_message = format!("✓ TODO sauvegardé : {m}");
+            self.status_message = format!("✓ TODO sauvegardé : {m}"); self.splash_info.positive(format!("TODO sauvegardé : {m}"));
         }
     }
-    pub fn remove_todo(&mut self) { let proj = self.project_bin_name(); remove_at_cursor(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj); }
+    pub fn remove_todo(&mut self) { let proj = self.project_bin_name(); remove_at_cursor(&mut self.todo_items, &mut self.todo_cursor, "todo", &proj); self.ensure_update_todo(); }
     pub fn commit_txt_path(&self) -> std::path::PathBuf {
         clipboard::cache_dir().join(format!("commit_{}.txt", self.project_bin_name()))
     }
@@ -67,7 +69,7 @@ impl App {
             Ok(_) => {
                 self.copy_file(&shm, format!("commit.txt {} entrée(s) en RAM", self.saved_commits.len()));
             }
-            Err(e) => { self.status_message = format!("✗ Erreur RAM commit.txt : {e}"); }
+            Err(e) => { self.status_message = format!("✗ Erreur RAM commit.txt : {e}"); self.splash_info.negative(format!("Erreur RAM commit.txt : {e}")); }
         }
     }
     pub fn add_saved_commit(&mut self, msg: String) {
@@ -78,7 +80,7 @@ impl App {
     pub fn update_saved_commit(&mut self, msg: String) {
         let proj = self.project_bin_name();
         if let Some(m) = upsert_item(&mut self.saved_commits, &mut self.commit_cursor, "commits", &proj, false, &msg) {
-            self.status_message = format!("✓ Commit sauvegardé : {m}");
+            self.status_message = format!("✓ Commit sauvegardé : {m}"); self.splash_info.positive(format!("Commit sauvegardé : {m}"));
         }
     }
     pub fn remove_saved_commit(&mut self) { let proj = self.project_bin_name(); remove_at_cursor(&mut self.saved_commits, &mut self.commit_cursor, "commits", &proj); }

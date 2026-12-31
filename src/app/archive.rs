@@ -1,3 +1,7 @@
+//! Archivage, restauration et destruction de projet.
+//! Pieges : destruction limitee aux enfants directs du dossier
+//! projets, voir destroy_target_ok. Restauration : dossier
+//! temporaire unique, ecrasement assume, securite sur GitHub.
 use super::{App, TreeNode};
 use std::fs;
 use std::path::PathBuf;
@@ -65,7 +69,7 @@ impl App {
         let stem = if clean.is_empty() { format!("{proj}_{ts}") } else { format!("{proj}_{ts}_{clean}") };
         let _ = fs::create_dir_all(&self.archive_dir);
         let fname = format!("{stem}.{ext}");
-        let out = self.archive_dir.join(&fname);
+        let out = crate::clipboard::ram_dir().join(format!("{fname}.{}", std::process::id())); let final_out = self.archive_dir.join(&fname);
         let root = self.root_dir.clone();
         let (mx, zl) = match self.archive_lvl { 0 => ("-mx=1", "-1"), 2 => ("-mx=9", "-9"), _ => ("-mx=5", "-5") };
         let (tx, rx) = mpsc::channel();
@@ -75,7 +79,7 @@ impl App {
             let ok = if ext == "7z" { Command::new("7z").args(["a", mx, "-xr!target", "-xr!.git", "-xr!*.zip", "-xr!*.7z", &out.display().to_string(), "."]).current_dir(&root).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false) }
             else { Command::new("zip").args(["-r", zl, &out.display().to_string(), ".", "-x", "target/*", ".git/*", "*.zip", "*.7z"]).current_dir(&root).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false) };
             std::thread::sleep(std::time::Duration::from_millis(350));
-            let sz = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+            let copied = ok && fs::copy(&out, &final_out).is_ok(); let _ = fs::remove_file(&out); let sz = if copied { fs::metadata(&final_out).map(|m| m.len()).unwrap_or(0) } else { 0 };
             let _ = tx.send((ok && sz > 0, fname, sz));
         });
     }
@@ -119,18 +123,18 @@ impl App {
     pub fn delete_selected_archive(&mut self) {
         let newer = self.archive_list.get(self.archive_cursor).and_then(|(_, p, _, _)| fs::metadata(p).and_then(|m| m.modified()).ok()).map(|mt| self.archive_list.iter().filter(|(_, p, _, _)| fs::metadata(p).and_then(|m| m.modified()).map(|t| t > mt).unwrap_or(false)).count()).unwrap_or(0);
         if newer < 3 {
-            self.status_message = "🔒 Sécurité : les 3 dernières archives sont protégées".into();
+            self.status_message = "🔒 Sécurité : les 3 dernières archives sont protégées".into(); self.splash_info.negative("3 dernières archives protégées");
             return;
         }
         if let Some((name, path, _, _)) = self.archive_list.get(self.archive_cursor).cloned() {
             match fs::remove_file(&path) {
-                Ok(()) => { self.refresh_last_archive(); self.status_message = format!("🗑 Archive détruite : {name}"); }
-                Err(e) => { self.status_message = format!("✗ Erreur suppression : {e}"); }
+                Ok(()) => { self.refresh_last_archive(); self.status_message = format!("🗑 Archive détruite : {name}"); self.splash_info.positive(format!("Archive détruite : {name}")); }
+                Err(e) => { self.status_message = format!("✗ Erreur suppression : {e}"); self.splash_info.negative(format!("Erreur suppression : {e}")); }
             }
         }
     }
     pub fn purge_count(len: usize) -> usize { len.saturating_sub(3) }
-    pub fn purge_old_archives(&mut self) { self.refresh_last_archive(); let n = Self::purge_count(self.archive_list.len()); let mut ok = 0; for (_, path, _, _) in self.archive_list.iter().take(n) { if fs::remove_file(path).is_ok() { ok += 1; } } self.refresh_last_archive(); self.status_message = format!("🗑 {ok} archive(s) effacée(s), 3 locked gardées"); }
+    pub fn purge_old_archives(&mut self) { self.refresh_last_archive(); let n = Self::purge_count(self.archive_list.len()); let mut ok = 0; for (_, path, _, _) in self.archive_list.iter().take(n) { if fs::remove_file(path).is_ok() { ok += 1; } } self.refresh_last_archive(); self.status_message = format!("🗑 {ok} archive(s) effacée(s), 3 locked gardées"); if ok > 0 { self.splash_info.positive(format!("{ok} archive(s) purgée(s)")); } else { self.splash_info.positive("Rien à purger, 3 gardées"); } }
     pub fn refresh_last_archive(&mut self) {
         let proj = self.project_bin_name();
         let mut found: Vec<(std::time::SystemTime, String, PathBuf, u64, String)> = Vec::new();
@@ -237,7 +241,7 @@ impl App {
     pub fn open_destroy_project_modal(&mut self) {
         self.close_all_modals();
         if !self.destroy_target_ok() {
-            self.status_message = "🔒 Sécurité : impossible de détruire ce répertoire".into();
+            self.status_message = "🔒 Sécurité : impossible de détruire ce répertoire".into(); self.splash_info.negative("Destruction refusée : sécurité");
             return;
         }
         self.destroy_project_modal = Some((String::new(), 0));
@@ -258,9 +262,9 @@ impl App {
                     self.root_dir = self.projects_dir.clone();
                     self.refresh_view();
                 }
-                self.status_message = format!("💥 Projet détruit : {name}");
+                self.status_message = format!("💥 Projet détruit : {name}"); self.splash_info.positive(format!("Projet détruit : {name}"));
             }
-            Err(e) => { self.status_message = format!("✗ Erreur destruction : {e}"); }
+            Err(e) => { self.status_message = format!("✗ Erreur destruction : {e}"); self.splash_info.negative(format!("Erreur destruction : {e}")); }
         }
     }
 }

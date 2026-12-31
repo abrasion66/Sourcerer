@@ -1,3 +1,6 @@
+//! Rendu principal et constantes de geometrie des modales.
+//! Piege : source unique des tailles, mouse.rs les lit ici,
+//! ne jamais recopier un pourcentage dans le code souris.
 use crate::app::{ActivePane, App};
 use crate::modals;
 use crate::theme::Theme;
@@ -266,7 +269,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     if app.modal == Some(crate::app::Modal::Log) { modals::render_log_popup(frame, app); }
     if app.modal == Some(crate::app::Modal::Help) { modals::render_help_popup(frame); }
     if app.confirm_quit { modals::render_quit_popup(frame); }
-    if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c); } }
+    if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c, app.cancel_hold); } }
     if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
     if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
     if let Some(cur) = app.makepkg_modal { modals::render_makepkg_popup(frame, cur); }

@@ -1,3 +1,5 @@
+//! Rendu picker demarrage, export, dossiers, destruction, makepkg.
+//! Piege : startup_picker_box sert au rendu seul, souris coupee.
 use crate::app::App;
 use crate::theme::Theme;
 use ratatui::layout::Alignment;

@@ -1,3 +1,5 @@
+//! Generation PKGBUILD et installation makepkg.
+//! La version vient de Cargo.toml, ne pas la recopier ici.
 use crate::app::App;
 use std::fs;
 
@@ -6,7 +8,7 @@ fn copy_icon(src: &std::path::Path, dst: &std::path::Path) { if let Some(par) = 
 
 impl App {
     pub fn package_desc(&self, bin: &str) -> String { self.package_field("description").unwrap_or_else(|| format!("App Rust {bin}")) }
-    pub fn install_desktop_only(&mut self) {
+    pub fn install_desktop_only(&mut self) { self.makepkg_last = 5; self.save_cfg();
         let bin = self.project_bin_name();
         let desc = self.package_desc(&bin);
         let title_bin = title_bin(&bin);
@@ -36,8 +38,8 @@ Categories=Development;Utility;
             Err(e) => { self.status_message = format!("✗ Erreur .desktop : {e}"); }
         }
     }
-    pub fn open_makepkg_modal(&mut self) { self.close_all_modals(); self.makepkg_modal = Some(0); }
-    pub fn run_makepkg_install(&mut self, profile: usize) {
+    pub fn open_makepkg_modal(&mut self) { self.close_all_modals(); self.makepkg_modal = Some(self.makepkg_last.min(5)); }
+    pub fn run_makepkg_install(&mut self, profile: usize) { self.makepkg_last = profile.min(5); self.save_cfg();
         let bin = self.project_bin_name();
         let ver = self.package_field("version").map(|v| v.replace(char::from(45), "_")).unwrap_or_else(|| "0.1.0".into());
         let desc = self.package_desc(&bin);
@@ -71,7 +73,7 @@ Categories=Development;Utility;
         let rdir = self.root_dir.display().to_string().replace('"', r#"\""#);
         let sdesc = format!("{} [{lbl}]", desc.replace('"', r#"\""#));
         let base = crate::clipboard::ram_dir().join(format!("makepkg_{bin}")).display().to_string();
-        let tgt = format!("{base}/target");
+        let tgt = crate::clipboard::target_dir(&bin).display().to_string();
         let bolt = if profile == 4 { format!("  llvm-bolt {tgt}/release/{bin} -o {tgt}/release/{bin}.bolt -split-functions -split-all-cold -split-eh -dyno-stats\n") } else { String::new() };
         let bin_src = if profile == 4 { format!("{tgt}/release/{bin}.bolt") } else { format!("{tgt}/release/{bin}") };
         let title_bin = title_bin(&bin);
@@ -119,6 +121,6 @@ package() {{
             "rm -rf {base}; ",
             "test $st -eq 0",
         ), base = base, tgt = tgt);
-        self.launch_custom_cargo(cmd);
+        self.cargo_cleanup = Some(std::path::PathBuf::from(&base)); self.launch_custom_cargo(cmd);
     }
 }

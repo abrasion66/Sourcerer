@@ -1,3 +1,4 @@
+//! Menus du haut et recherche par frappe.
 use super::App;
 
 impl App {

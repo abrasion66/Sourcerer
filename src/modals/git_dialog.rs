@@ -1,3 +1,4 @@
+//! Rendu de la modale GitHub, onglets et commit.
 use super::config_popup::render_two_col_modal;
 use super::project_ops::{hold_span, render_expl};
 use super::CommitView;

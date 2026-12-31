@@ -1,3 +1,6 @@
+//! Petites modales : editeur, annulation, quitter, supprimer, aide.
+//! Quit, delete et help se ferment au clic partout, pas de
+//! geometrie a synchroniser avec mouse.rs pour celles-la.
 mod dev_tools;
 mod archive_popup;
 mod config_popup;
@@ -31,12 +34,11 @@ pub(super) fn render_text_editor_popup(frame: &mut Frame, title: String, text: &
     frame.render_widget(Paragraph::new(body).wrap(ratatui::widgets::Wrap { trim: false }).block(crate::ui::modal_block(Span::styled(title, Theme::border_active()), Theme::border_active(), true)), ed_area);
 }
 
-pub fn render_cancel_cargo_popup(frame: &mut Frame, cmd: &str) {
+pub fn render_cancel_cargo_popup(frame: &mut Frame, cmd: &str, hold: Option<std::time::Instant>) {
     let area = crate::ui::modal_area_pct(frame, crate::ui::CANCEL_CARGO_PCT);
     let clean = cmd.replace(" --color never", "");
     let lines = vec![Line::from(""), Line::from(vec![Span::styled("Interrompre la commande : ", Theme::tree_file()), Span::styled(clean, Theme::warn())]), Line::from(""),
-        Line::from(vec![Span::styled("[Entrée / O]", Theme::tree_selected()), Span::styled(" - Arrêter et fermer    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()),
-        Span::styled(" - Continuer", Theme::line_number())])];
+        Line::from(vec![(if let Some(t0) = hold { project_ops::hold_span(t0) } else { Span::styled("[ Maintenir Espace/Clic 2s : Arrêter ]", Theme::warn()) }), Span::styled("    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Continuer", Theme::line_number())])];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚠ Commande en cours ", Theme::warn()), Theme::warn(), true)), area);
 }
 
@@ -84,7 +86,12 @@ pub fn render_help_popup(frame: &mut Frame) {
         row("r", "Rafraîchir l'arborescence du projet"),
         row("Préfixe vert/jaune/rouge", "Modifié ok / Bouclier RAM / Modifié en échec (diff)"),
         row("Ctrl+D", "Diff de session pour débuggage, sans git"),
-        row("Esc / q / Ctrl+X", "Fermer fenêtre / Quitter / Quitter en force"),
+        row("Esc / q / Ctrl+X", "Fermer fenêtre / Quitter (refusé si tâche en cours)"),
+        Line::from(""),
+        sec("Sécurité & RAM"),
+        row("Maintenir 2s", "Bouton sécurisé : restaurer, commit, push, arrêter"),
+        row("Compilation", "Target en RAM (/dev/shm), disque épargné"),
+        row("Archive F8", "Compressée en RAM, copiée une fois finie"),
     ];
     frame.render_widget(Paragraph::new(shortcuts).block(crate::ui::modal_block(" 📖 Aide — Raccourcis clavier ", Theme::border_active(), false)), area);
 }

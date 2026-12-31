@@ -1,3 +1,4 @@
+//! Rendu config et modale deux colonnes partagee avec git.
 use crate::app::App;
 use crate::theme::Theme;
 use crate::ui::centered_rect;

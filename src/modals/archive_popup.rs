@@ -1,3 +1,5 @@
+//! Rendu de la modale archive. archive_popup_box est partagee
+//! avec mouse.rs, ne pas changer la geometrie d'un seul cote.
 use super::SPINNER;
 use crate::app::App;
 use crate::theme::Theme;

@@ -1,3 +1,6 @@
+//! Rendu log, todo, presse-papiers et sortie cargo.
+//! Piege : cargo_bottom_buttons doit rester aligne sur les
+//! touches de key_cargo et les clics de mouse.rs.
 use super::{render_text_editor_popup, SPINNER};
 use crate::app::{App, ClipTab};
 use crate::theme::Theme;

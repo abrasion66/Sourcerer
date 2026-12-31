@@ -1,3 +1,6 @@
+//! Point d'entree clavier. Ordre de priorite strict :
+//! commande en attente, puis modales, puis interface principale.
+//! Piege : une branche ajoutee trop haut avale toutes les touches.
 use super::key_modals::handle_modal_key;
 use crate::app::App;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
@@ -13,9 +16,9 @@ pub fn handle_key(app: &mut App, k: KeyEvent) {
     if k.kind == KeyEventKind::Repeat && !(matches!(k.code,
         KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) || ((app.modal == Some(crate::app::Modal::Log) || app.modal == Some(crate::app::Modal::Todo)) && matches!(k.code,
         KeyCode::Delete | KeyCode::Char('d' | 'D'))) || (app.modal == Some(crate::app::Modal::Log) && matches!(k.code, KeyCode::Left | KeyCode::Right))) { return; }
-    if matches!(k.code, KeyCode::Char('x' | 'X')) && k.modifiers.contains(KeyModifiers::CONTROL) { app.should_quit = true; return; }
+    if matches!(k.code, KeyCode::Char('x' | 'X')) && k.modifiers.contains(KeyModifiers::CONTROL) { if app.cargo_running.is_some() || app.archive_rx.is_some() || app.restore_rx.is_some() || app.git_rx.is_some() { app.splash_info.negative("Tâche en cours : quitter refusé"); } else { app.should_quit = true; } return; }
     if app.confirm_delete.is_some() { if matches!(k.code, KeyCode::Delete | KeyCode::Enter) { app.execute_delete_node(); } else { app.confirm_delete = None; } return; }
-    if app.confirm_quit { if matches!(k.code, KeyCode::Char('q' | 'Q')) { app.should_quit = true; } app.confirm_quit = false; return; }
+    if app.confirm_quit { if matches!(k.code, KeyCode::Char('q' | 'Q')) { if app.cargo_running.is_some() || app.archive_rx.is_some() || app.restore_rx.is_some() || app.git_rx.is_some() { app.splash_info.negative("Tâche en cours : quitter refusé"); } else { app.should_quit = true; } } app.confirm_quit = false; return; }
     if app.pending_cmd.is_some() { match k.code { KeyCode::Enter => app.apply_pending_cmd(), KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.dismiss_pending_cmd(), _ => {} } return; }
     if handle_modal_key(app, k) { return; }
     if app.modal == Some(crate::app::Modal::Help) { if matches!(k.code, KeyCode::F(1) | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'Q')) { app.modal = None; } return; }
