@@ -8,7 +8,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
-pub(super) fn hold_span(t0: std::time::Instant) -> Span<'static> { let pct = ((t0.elapsed().as_secs_f64() / 2.0) * 100.0).min(100.0) as usize; let f = pct * 8 / 100; Span::styled(format!(" [ ⏳ {}{} {:>3}% ] ", "█".repeat(f), "░".repeat(8 - f), pct), Theme::warn()) }
 pub(super) fn render_expl(frame: &mut Frame, expl: &str, area: ratatui::layout::Rect) { frame.render_widget(Paragraph::new(Line::from(Span::styled(expl.to_string(),
     Theme::code_text()))).wrap(ratatui::widgets::Wrap { trim: true }).block(crate::ui::modal_block(Span::styled(" Explication ", Theme::border_inactive()), Theme::border_inactive(), true)), area); }
 
@@ -85,20 +84,17 @@ pub fn render_destroy_project_popup(frame: &mut Frame, app: &App, text: &str, cu
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" 💥 Destruction irréversible ", Theme::err()), Theme::err(), true)), area);
 }
 
-pub fn render_makepkg_popup(frame: &mut Frame, cursor: usize) {
+pub fn render_makepkg_popup(frame: &mut Frame, cursor: usize, variants: &[(String, String, String, String, String)], workflow: &Option<(String, bool)>) {
     let r = frame.area();
     
-    let area = crate::ui::centered_fixed(crate::ui::MAKEPKG_SIZE, r);
+    let area = crate::ui::centered_fixed(crate::ui::makepkg_size(variants), r);
     frame.render_widget(Clear, area);
     let opts = [("1", "Generic (x86-64)"), ("2", "v3 (AVX2)"), ("3", "Natif (CPU local)"), ("4", "SUPER (natif + LTO)"), ("5", "BOLT (SUPER + bolt)"), ("6", "Installer .desktop")];
-    let mut lines = vec![Line::from("")];
+    let block_w = opts.iter().map(|(_, l)| l.chars().count()).chain(variants.iter().map(|(n, _, _, _, _)| n.chars().count())).max().unwrap_or(0) + 9; let pad = ((area.width as usize).saturating_sub(block_w) / 2).max(2); let sel = format!("{}▶ ", " ".repeat(pad)); let unsel = " ".repeat(pad + 2);
+    let fill = |label: &str| { let inner = (area.width as usize).saturating_sub(2); let txt = format!(" {label} "); let rem = inner.saturating_sub(txt.chars().count()); let left = rem / 2; format!("{}{txt}{}", "─".repeat(left), "─".repeat(rem - left)) }; let mut lines = vec![Line::from(Span::styled(fill("Builds de Sourcerer"), Theme::line_number())), Line::from("")];
     for (i, (k, l)) in opts.iter().enumerate() {
         let a = i == cursor;
-        lines.push(Line::from(vec![Span::styled(format!("{}[{k}] ", if a {
-            "  ▶ "
-        } else {
-            "    "
-        }), if a {
+        lines.push(Line::from(vec![Span::styled(format!("{}[{k}] ", if a { &sel } else { &unsel }), if a {
             Theme::tree_selected()
         } else {
             Theme::tree_dir()
@@ -107,7 +103,12 @@ pub fn render_makepkg_popup(frame: &mut Frame, cursor: usize) {
         } else {
             Theme::tree_file()
         })]));
-    } lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled("  [Entrée/Clic] Lancer • [Esc] Fermer", Theme::line_number())));
-    frame.render_widget(Paragraph::new(lines).block(crate::ui::modal_block(Span::styled(" 📦 Package Arch (RAM) ", Theme::border_active()), Theme::border_active(), true)), area);
+    }
+    if !variants.is_empty() { lines.push(Line::from("")); lines.push(Line::from(Span::styled(fill("Build(s) du projet"), Theme::line_number()))); lines.push(Line::from("")); for (i, (name, _, _, _, _)) in variants.iter().enumerate() { let idx = 6 + i; let a = idx == cursor; lines.push(Line::from(vec![Span::styled(format!("{}[{}] ", if a { &sel } else { &unsel }, idx + 1), if a { Theme::tree_selected() } else { Theme::tree_dir() }), Span::styled(name.clone(), if a { Theme::tree_selected() } else { Theme::tree_file() })])); } }
+    if let Some((label, _)) = workflow { let idx = 6 + variants.len(); let a = idx == cursor; lines.push(Line::from("")); lines.push(Line::from(Span::styled(fill("Workflows GitHub"), Theme::line_number()))); lines.push(Line::from("")); lines.push(Line::from(vec![Span::styled(format!("{}[{}] ", if a { &sel } else { &unsel }, if idx < 9 { idx + 1 } else { 0 }), if a { Theme::tree_selected() } else { Theme::tree_dir() }), Span::styled(label.clone(), if a { Theme::tree_selected() } else { Theme::tree_file() })])); }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(format!("  {}", "─".repeat((area.width as usize).saturating_sub(4))), Theme::line_number())));
+    let info = if cursor < 6 { ["Paquet Arch genere par Sourcerer, x86-64 generique", "Paquet Arch genere, x86-64-v3 AVX2", "Paquet Arch genere, optimise pour ce CPU", "Paquet Arch genere, natif O3 et LTO", "Paquet Arch genere, SUPER plus optimisation BOLT", "Installe seulement le lanceur .desktop"][cursor].to_string() } else if cursor == 6 + variants.len() { match workflow { Some((_, true)) => "Déclenche le workflow GitHub release.yml".to_string(), _ => "Génère le workflow de base .github/workflows/release.yml".to_string() } } else if let Some((_, cmd, desc, wf, _)) = variants.get(cursor - 6) { let base = if desc.is_empty() { cmd.clone() } else { desc.clone() }; if wf.is_empty() { base } else { format!("{base} · workflow {wf}") } } else { String::new() };
+    lines.push(Line::from(Span::styled(format!("  {info}"), Theme::tree_md())));
+    frame.render_widget(Paragraph::new(lines).block(crate::ui::modal_block(Span::styled(" 📦 Builds ", Theme::border_active()), Theme::border_active(), true)), area);
 }

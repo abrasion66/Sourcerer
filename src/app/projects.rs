@@ -32,7 +32,7 @@ impl App {
     }
     pub fn switch_project(&mut self, dir: PathBuf) {
         self.root_dir = dir;
-        self.selected_index = 0; self.preview_scroll = 0; self.checked_files.clear(); self.modified_files.clear();
+        self.selected_index = 0; self.preview_scroll = 0; self.checked_files.clear(); self.modified_files.clear(); self.file_mtimes.clear();
         let proj = self.project_bin_name();
         self.cmd_logs = Self::load_persisted_logs(&proj);
         self.unseen_logs.clear();

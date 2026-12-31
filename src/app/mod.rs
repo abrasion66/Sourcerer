@@ -2,6 +2,7 @@
 //! Piege : active_modal et has_blocking_modal decident qui recoit
 //! les touches et les clics, toute nouvelle modale doit y figurer.
 mod archive;
+pub mod archive_patch;
 mod cargo_runner;
 mod executor;
 mod menu;
@@ -33,7 +34,7 @@ pub struct TreeNode { pub path: PathBuf, pub name: String, pub stem: String, pub
 pub type DirPickerState = (PathBuf, Vec<(String, PathBuf)>, usize);
 pub struct App {
     pub root_dir: PathBuf, pub nodes: Vec<TreeNode>, pub selected_index: usize, pub active_pane: ActivePane,
-    pub modal: Option<Modal>, pub confirm_quit: bool, pub confirm_cancel_cargo: bool, pub confirm_delete: Option<PathBuf>, pub destroy_project_modal: Option<(String, usize)>, pub makepkg_modal: Option<usize>, pub makepkg_last: usize,
+    pub modal: Option<Modal>, pub confirm_quit: bool, pub confirm_cancel_cargo: bool, pub confirm_delete: Option<PathBuf>, pub destroy_project_modal: Option<(String, usize)>, pub makepkg_modal: Option<usize>, pub makepkg_last: usize, pub build_variants: Vec<(String, String, String, String, String)>, pub workflow_entry: Option<(String, bool)>,
     pub cargo_cursor: usize, pub cargo_output: Option<(String, bool, String)>,
     pub cargo_scroll: usize, pub cargo_running: Option<String>, pub cargo_rx: Option<Receiver<CargoMsg>>, pub cargo_abort: Option<Arc<AtomicBool>>, pub cargo_started: Option<std::time::Instant>,
         pub cargo_verbose: [u8; 4], pub cargo_units: usize, pub cargo_link_started: Option<std::time::Instant>, pub cargo_est_cache: (usize, Option<f64>, usize, f64),
@@ -67,7 +68,7 @@ pub struct App {
     u64)>>,
         pub restore_rx: Option<Receiver<(bool,
     String)>>,
-    pub restore_hold: Option<std::time::Instant>, pub cancel_hold: Option<std::time::Instant>, pub cargo_cleanup: Option<std::path::PathBuf>,
+    pub restore_hold: Option<std::time::Instant>, pub patch_plan: Option<archive_patch::PatchPlan>, pub patch_hold: Option<std::time::Instant>, pub patch_auto_suppress: bool, pub cancel_hold: Option<std::time::Instant>, pub cargo_cleanup: Option<std::path::PathBuf>,
         pub git_hold: Option<(crate::git::GitTab,
     std::time::Instant)>,
         pub crates_modal: Option<(Vec<crate::crates_upd::CrateRow>,
@@ -111,8 +112,8 @@ pub struct App {
     String)>,
     pub git_log_scroll: usize,
     pub git_staged_set: HashSet<String>,
-    pub git_stage_cursor: usize,
-    pub modified_files: HashMap<PathBuf,
+    pub git_stage_cursor: usize, pub wf_cursor: usize, pub wf_col: u8, pub wf_checked: std::collections::HashSet<String>, pub wf_formats: std::collections::HashSet<String>,
+    pub file_mtimes: HashMap<PathBuf, std::time::SystemTime>, pub modified_files: HashMap<PathBuf,
     u8>,
     pub file_diffs: HashMap<PathBuf,
     Vec<String>>,
@@ -124,7 +125,7 @@ impl App {
     pub fn new(root_dir: PathBuf) -> Self {
         let mut app = Self {
             root_dir, nodes: Vec::new(), selected_index: 0, active_pane: ActivePane::Tree,
-            modal: None, confirm_quit: false, confirm_cancel_cargo: false, confirm_delete: None, destroy_project_modal: None, makepkg_modal: None, makepkg_last: 0,
+            modal: None, confirm_quit: false, confirm_cancel_cargo: false, confirm_delete: None, destroy_project_modal: None, makepkg_modal: None, makepkg_last: 0, build_variants: Vec::new(), workflow_entry: None,
             cargo_cursor: 0, cargo_output: None, cargo_scroll: 0, cargo_running: None, cargo_rx: None, cargo_abort: None, cargo_started: None, cargo_verbose: [1, 1, 1, 1], cargo_units: 0, cargo_link_started: None, cargo_est_cache: (0, None, 0, 0.0),
             tick: 0, self_exec_after_build: false, self_exec_now: false, open_tui_editor: false,
             todo_scroll: 0, todo_items: Vec::new(), todo_cursor: 0, todo_edit: None, cmd_logs: Vec::new(), unseen_logs: HashSet::new(), log_cursor: 0, log_expanded: None, log_scroll: 0,
@@ -147,7 +148,7 @@ impl App {
             dir_picker_target: 0,
             archive_rx: None,
             restore_rx: None,
-            restore_hold: None, cancel_hold: None, cargo_cleanup: None,
+            restore_hold: None, patch_plan: None, patch_hold: None, patch_auto_suppress: false, cancel_hold: None, cargo_cleanup: None,
             git_hold: None,
             crates_modal: None,
             crates_rx: None,
@@ -172,8 +173,8 @@ impl App {
             git_log_cache: Vec::new(),
             git_log_scroll: 0,
             git_staged_set: HashSet::new(),
-            git_stage_cursor: 0,
-            modified_files: HashMap::new(),
+            git_stage_cursor: 0, wf_cursor: 0, wf_col: 0, wf_checked: std::collections::HashSet::new(), wf_formats: std::collections::HashSet::new(),
+            file_mtimes: HashMap::new(), modified_files: HashMap::new(),
             file_diffs: HashMap::new(),
             last_replayed_norm: None,
             force_next: false,
@@ -277,8 +278,7 @@ impl App {
     pub fn open_git_dialog(&mut self) {
         self.close_all_modals();
         self.git_status_scroll = 0;
-        self.git_log_scroll = 0;
-        self.git_stage_cursor = 0;
+        self.git_log_scroll = 0; self.parse_build_md(); self.wf_cursor = 0; self.wf_col = 0; let wf_content = std::fs::read_to_string(self.root_dir.join(".github/workflows/release.yml")).unwrap_or_default(); let marker = wf_content.lines().find_map(|l| l.trim().strip_prefix("# sourcerer-variants:")).map(|v| v.trim().to_string()); self.wf_checked = match &marker { Some(v) => v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(), None => self.workflow_builds().iter().map(|(n, _, _, _, _)| n.clone()).filter(|n| wf_content.contains(n.as_str())).collect() }; self.wf_formats = wf_content.lines().find_map(|l| l.trim().strip_prefix("# sourcerer-formats:")).map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(); self.git_stage_cursor = 0;
         self.git_log_cache = crate::git::recent_commits(&self.root_dir);
         self.refresh_git_stage();
         self.git_remote_cache = crate::git::remote_url(&self.root_dir);

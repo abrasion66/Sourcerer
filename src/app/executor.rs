@@ -27,7 +27,24 @@ impl App {
         }
     }
     pub fn dismiss_pending_cmd(&mut self) { if let Some((hash, _)) = self.pending_cmd.take() { self.mark_handled(hash); self.status_message = "Commande ignorée".into(); } }
-    fn snap_ram(&self) -> Vec<(PathBuf, Vec<u8>)> { let mut paths = Vec::new(); crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths); paths.into_iter().filter_map(|p| fs::read(&p).ok().map(|b| (p, b))).collect() }
+    fn watch_paths(&self) -> Vec<PathBuf> { let mut paths = Vec::new(); crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths); if let Ok(rd) = fs::read_dir(&self.root_dir) { for e in rd.flatten() { let p = e.path(); let name = e.file_name().to_string_lossy().into_owned(); if p.is_file() && !crate::app::archive_patch::is_tar_name(&name) && !name.ends_with(".7z") && e.metadata().map(|m| m.len() <= 1_000_000).unwrap_or(false) { paths.push(p); } } } paths }
+    pub fn sync_mtimes(&mut self) { for p in self.watch_paths() { if let Ok(mt) = fs::metadata(&p).and_then(|m| m.modified()) { self.file_mtimes.insert(p, mt); } } }
+    pub fn watch_external(&mut self) {
+        let paths = self.watch_paths();
+        if self.file_mtimes.is_empty() { self.sync_mtimes(); return; }
+        let mut changed: Vec<PathBuf> = Vec::new();
+        for p in &paths { if let Ok(mt) = fs::metadata(p).and_then(|m| m.modified()) { match self.file_mtimes.get(p) { Some(old) if *old == mt => {} _ => { self.file_mtimes.insert(p.clone(), mt); changed.push(p.clone()); } } } }
+        let gone: Vec<PathBuf> = self.file_mtimes.keys().filter(|p| !paths.contains(p)).cloned().collect();
+        for p in &gone { self.file_mtimes.remove(p); }
+        if changed.is_empty() && gone.is_empty() { return; }
+        for p in &changed { self.modified_files.entry(p.clone()).or_insert(0); }
+        let sel = self.nodes.get(self.selected_index).map(|n| n.path.clone());
+        self.rebuild_tree();
+        if let Some(sp) = &sel { if let Some(pos) = self.nodes.iter().position(|n| &n.path == sp) { self.selected_index = pos; } }
+        if self.patch_plan.is_none() && sel.as_ref().map(|sp| changed.contains(sp)).unwrap_or(false) { self.load_selected_preview(); }
+        if let Some(p) = changed.first() { self.status_message = format!("Changement externe : {}", self.rel_path(p)); }
+    }
+    fn snap_ram(&self) -> Vec<(PathBuf, Vec<u8>)> { let mut paths = Vec::new(); crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths); if let Ok(rd) = fs::read_dir(&self.root_dir) { for e in rd.flatten() { let p = e.path(); let name = e.file_name().to_string_lossy().into_owned(); if p.is_file() && !crate::app::archive_patch::is_tar_name(&name) && !name.ends_with(".7z") && e.metadata().map(|m| m.len() <= 1_000_000).unwrap_or(false) { paths.push(p); } } } paths.into_iter().filter_map(|p| fs::read(&p).ok().map(|b| (p, b))).collect() }
     fn check_ram(&self, snap: &[(PathBuf, Vec<u8>)]) -> Option<String> {
         let mut hit = Vec::new();
         for (p, old) in snap {
@@ -173,6 +190,7 @@ Commande :
                 let mut changed = Vec::new();
                 for (path, old_b) in &snap { if fs::read(path).map(|b| &b != old_b).unwrap_or(false) { changed.push(path.clone()); self.file_diffs.entry(path.clone()).or_insert_with(|| String::from_utf8_lossy(old_b).lines().map(crate::ui::clean_display_line).collect()); } }
                 if !changed.is_empty() { let st = if ok { 0 } else { 2 }; for p in changed { self.modified_files.insert(p, st); } }
+                self.sync_mtimes();
                 if ok {
                     let is_read = is_read_cmd(&clean);
                     if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail_copy, None); }

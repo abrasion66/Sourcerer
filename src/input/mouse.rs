@@ -115,7 +115,7 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
     } else if let Some(m_idx) = app.menu_open {
         let (x0, ilen, mw) = dropdown_bounds(app, m_idx);
         if row >= 2 && row < 2 + ilen as u16 && col >= x0 && col < x0 + mw { let idx = (row - 2) as usize; if !(m_idx == 2 && idx == ilen.saturating_sub(2)) { app.menu_item = idx; } } else if row > 4 + ilen as u16 || col + 3 < x0 || col > x0 + mw + 3 { app.menu_open = None; app.menu_search.clear(); }
-    } else if app.makepkg_modal.is_some() { let (x0, y0, mw, _mh) = frect(crate::ui::MAKEPKG_SIZE, tw, th);  if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 { app.makepkg_modal = Some((row - (y0 + 2)) as usize); }
+    } else if app.makepkg_modal.is_some() { let (x0, y0, mw, _mh) = frect(crate::ui::makepkg_size(&app.build_variants), tw, th); if col > x0 && col < x0 + mw.saturating_sub(1) { if row >= y0 + 3 && row < y0 + 9 { app.makepkg_modal = Some((row - (y0 + 3)) as usize); } else if row >= y0 + 12 && ((row - (y0 + 12)) as usize) < app.build_variants.len() { app.makepkg_modal = Some(6 + (row - (y0 + 12)) as usize); } else if row == y0 + 15 + app.build_variants.len() as u16 { app.makepkg_modal = Some(6 + app.build_variants.len()); } }
     } else if app.modal == Some(crate::app::Modal::Cargo) && app.cargo_output.is_none() {
         let (x0, y0, mw, _mh) = frect(crate::ui::CARGO_SIZE, tw, th);
         if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 6 { app.cargo_cursor = (row - (y0 + 2)) as usize; }
@@ -152,6 +152,7 @@ fn handle_move(app: &mut App, col: u16, row: u16, tw: u16, th: u16) {
             app.git_right_focus = col >= x0 + 23;
             let ry = row.saturating_sub(y0 + 1) as usize;
             if git_tab_click(app, col, x0, ry) {}
+            else if tab == GitTab::Workflows && col >= x0 + 23 && row >= y0 + 5 { let (possible, present) = app.wf_lists(); let cw = (((mw - 23) as usize).saturating_sub(6) / 3).max(14) as u16; let wcol = ((col.saturating_sub(x0 + 25)) / cw).min(2); let idx = (row - (y0 + 5)) as usize; if idx < match wcol { 0 => possible.len(), 1 => present.len(), _ => 3 } { app.wf_col = wcol as u8; app.wf_cursor = idx; } }
             else if tab == GitTab::Status && row >= y0 + 3 {
                 if let Some((_, ref rows, _, _)) = app.git_status_data { let idx = app.git_status_scroll + (row - (y0 + 3)) as usize; if idx < rows.len() { app.git_stage_cursor = idx; } }
             }
@@ -228,14 +229,16 @@ fn click_confirm_delete(app: &mut App, _col: u16, _row: u16, _w: u16, _h: u16) -
 
 fn click_makepkg(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
     if app.makepkg_modal.is_some() {
-        let (x0, y0, mw, mh) = frect(crate::ui::MAKEPKG_SIZE, w, h);
-        if col > x0 && col < x0 + mw.saturating_sub(1) && row >= y0 + 2 && row < y0 + 8 {
-            let idx = (row - (y0 + 2)) as usize;
+        let (x0, y0, mw, mh) = frect(crate::ui::makepkg_size(&app.build_variants), w, h);
+        let idx_opt = if row >= y0 + 3 && row < y0 + 9 { Some((row - (y0 + 3)) as usize) } else if row >= y0 + 12 && ((row - (y0 + 12)) as usize) < app.build_variants.len() { Some(6 + (row - (y0 + 12)) as usize) } else if row == y0 + 15 + app.build_variants.len() as u16 { Some(6 + app.build_variants.len()) } else { None };
+        if col > x0 && col < x0 + mw.saturating_sub(1) {
+            if let Some(idx) = idx_opt {
             app.makepkg_modal = None;
             if idx == 5 {
                 app.install_desktop_only();
             } else {
                 app.run_makepkg_install(idx);
+            }
             }
         } else if !in_box(col, row, (x0, y0, mw, mh)) {
             app.makepkg_modal = None;
@@ -325,7 +328,7 @@ fn click_git(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
         if ed && tab == GitTab::Commit { let (ex0, ey0, emw, emh) = mrect_pct(crate::ui::EDITOR_PCT, w, h); if !in_box(col, row, (ex0, ey0, emw,
             emh)) { if app.commit_cursor >= app.saved_commits.len() { app.commit_cursor = app.saved_commits.len().saturating_sub(1); } app.git_dialog = Some((GitTab::Commit, false, String::new(), 0));
             } return true; }
-        let (x0, y0, mw, mh) = mrect_pct(crate::ui::GIT_PCT, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.git_dialog = None; return true; }
+        let (x0, y0, mw, mh) = mrect_pct(crate::ui::GIT_PCT, w, h); if !in_box(col, row, (x0, y0, mw, mh)) { app.save_workflow_if_changed(); app.git_dialog = None; return true; }
         let ry = row.saturating_sub(y0 + 1) as usize;
         if git_tab_click(app, col, x0, ry) {}
         else if !ed {
@@ -370,6 +373,7 @@ fn click_git(app: &mut App, col: u16, row: u16, w: u16, h: u16) -> bool {
                         }
                     }
                 }
+                GitTab::Workflows => { app.git_right_focus = true; if col >= x0 + 23 && row >= y0 + 5 { let (possible, present) = app.wf_lists(); let cw = (((mw - 23) as usize).saturating_sub(6) / 3).max(14) as u16; let wcol = ((col.saturating_sub(x0 + 25)) / cw).min(2); let idx = (row - (y0 + 5)) as usize; app.wf_col = wcol as u8; app.wf_cursor = idx; if wcol == 2 { let fmts = ["zip", "tar", "arch"]; if let Some(f) = fmts.get(idx) { let n = f.to_string(); if !app.wf_formats.remove(&n) { app.wf_formats.insert(n); } } } else if let Some((n, _, _, _, _)) = (if wcol == 1 { &present } else { &possible }).get(idx).cloned() { if !app.wf_checked.remove(&n) { app.wf_checked.insert(n); } } } }
                 _ => {}
             }
         }

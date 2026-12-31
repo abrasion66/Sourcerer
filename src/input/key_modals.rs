@@ -16,7 +16,7 @@ pub(super) fn handle_modal_key(app: &mut App, k: KeyEvent) -> bool {
     if key_config_gh(app, k) { return true; }
     if key_config(app, k) { return true; }
     if key_crates(app, k) { return true; }
-    if key_git(app, k) { return true; }
+    if key_git(app, k) { if app.git_dialog.is_none() { app.save_workflow_if_changed(); } return true; }
     if key_archive(app, k) { return true; }
     if key_todo_edit(app, k) { return true; }
     if key_todo(app, k) { return true; }
@@ -49,7 +49,7 @@ fn key_startup(app: &mut App, k: KeyEvent) -> bool {
 fn key_makepkg(app: &mut App, k: KeyEvent) -> bool {
     if let Some(c) = app.makepkg_modal {
         match k.code {
-            KeyCode::Esc | KeyCode::Char('q'|'Q') => app.makepkg_modal = None, KeyCode::Up => app.makepkg_modal = Some(cycle(c, 6, -1)), KeyCode::Down => app.makepkg_modal = Some(cycle(c, 6, 1)), KeyCode::Char('1') => {
+            KeyCode::Esc | KeyCode::Char('q'|'Q') => app.makepkg_modal = None, KeyCode::Up => app.makepkg_modal = Some(cycle(c, 7 + app.build_variants.len(), -1)), KeyCode::Down => app.makepkg_modal = Some(cycle(c, 7 + app.build_variants.len(), 1)), KeyCode::Char('1') => {
                 app.makepkg_modal = None;
                 app.run_makepkg_install(0);
             } KeyCode::Char('2') => {
@@ -67,6 +67,9 @@ fn key_makepkg(app: &mut App, k: KeyEvent) -> bool {
             } KeyCode::Char('6') => {
                 app.makepkg_modal = None;
                 app.install_desktop_only();
+            } KeyCode::Char(ch @ ('7' | '8' | '9' | '0')) => {
+                let idx = if ch == '0' { 9 } else { ch as usize - 49 };
+                if idx <= 6 + app.build_variants.len() { app.makepkg_modal = None; app.run_makepkg_install(idx); }
             } KeyCode::Enter => {
                 app.makepkg_modal = None;
                 if c == 5 {
@@ -220,6 +223,7 @@ fn key_crates(app: &mut App, k: KeyEvent) -> bool {
 }
 
 fn key_git(app: &mut App, k: KeyEvent) -> bool {
+    let (wf_possible, wf_present) = app.wf_lists();
     if let Some((ref mut tab, ref mut ed, ref mut txt, ref mut cur)) = app.git_dialog {
         let is_repo = app.git_is_repo_cache;
         if *ed {
@@ -240,10 +244,14 @@ fn key_git(app: &mut App, k: KeyEvent) -> bool {
                 len, -1); if app.git_stage_cursor < app.git_status_scroll { app.git_status_scroll = app.git_stage_cursor; } }
             KeyCode::Down if app.git_right_focus && *tab == GitTab::Status => { let len = app.git_status_data.as_ref().map(|(_, r, _, _)| r.len()).unwrap_or(0); App::nav_list(&mut app.git_stage_cursor, len, 1); }
             KeyCode::Char(' ') if *tab == GitTab::Status => app.toggle_git_stage_at(app.git_stage_cursor),
+            KeyCode::Up if app.git_right_focus && *tab == GitTab::Workflows => { app.wf_cursor = app.wf_cursor.saturating_sub(1); }
+            KeyCode::Down if app.git_right_focus && *tab == GitTab::Workflows && app.wf_cursor + 1 < match app.wf_col { 0 => wf_possible.len(), 1 => wf_present.len(), _ => 3 } => { app.wf_cursor += 1; }
+            KeyCode::Char(' ') if *tab == GitTab::Workflows => { if app.wf_col == 2 { let fmts = ["zip", "tar", "arch"]; if let Some(f) = fmts.get(app.wf_cursor) { let n = f.to_string(); if !app.wf_formats.remove(&n) { app.wf_formats.insert(n); } } } else { let active_len = if app.wf_col == 1 { wf_present.len() } else { wf_possible.len() }; if let Some((n, _, _, _, _)) = (if app.wf_col == 1 { &wf_present } else { &wf_possible }).get(app.wf_cursor).cloned() { if !app.wf_checked.remove(&n) { app.wf_checked.insert(n); }
+                if app.wf_cursor + 1 >= active_len && active_len > 1 { app.wf_cursor = active_len - 2; } } } }
             KeyCode::Char('a' | 'A') if *tab == GitTab::Status => app.toggle_all_git_stage(),
             KeyCode::Right if app.git_right_focus && *tab == GitTab::Commit && !app.saved_commits.is_empty() => { app.commit_expanded = Some(app.commit_cursor); }
             KeyCode::Left if app.git_right_focus && *tab == GitTab::Commit && app.commit_expanded.is_some() => { app.commit_expanded = None; }
-            KeyCode::Right => { app.git_right_focus = true; } KeyCode::Left => { app.git_right_focus = false; } KeyCode::Tab => { app.git_right_focus = !app.git_right_focus; }
+            KeyCode::Right => { if *tab == GitTab::Workflows && app.git_right_focus { app.wf_col = (app.wf_col + 1).min(2); app.wf_cursor = app.wf_cursor.min(match app.wf_col { 0 => wf_possible.len(), 1 => wf_present.len(), _ => 3 }.saturating_sub(1)); } else { app.git_right_focus = true; } } KeyCode::Left => { if *tab == GitTab::Workflows && app.git_right_focus && app.wf_col > 0 { app.wf_col -= 1; app.wf_cursor = app.wf_cursor.min(match app.wf_col { 0 => wf_possible.len(), 1 => wf_present.len(), _ => 3 }.saturating_sub(1)); } else { app.git_right_focus = false; } } KeyCode::Tab => { app.git_right_focus = !app.git_right_focus; }
             KeyCode::Up if app.git_right_focus && *tab == GitTab::Commit && !app.saved_commits.is_empty() => { app.commit_expanded = None; app.commit_cursor = cycle(app.commit_cursor, app.saved_commits.len(), 1); }
             KeyCode::Down if app.git_right_focus && *tab == GitTab::Commit && !app.saved_commits.is_empty() => { app.commit_expanded = None; app.commit_cursor = cycle(app.commit_cursor, app.saved_commits.len(), -1); }
             KeyCode::Up => { app.git_right_focus = false; *tab = tab.step(is_repo, -1); }
@@ -259,6 +267,7 @@ fn key_git(app: &mut App, k: KeyEvent) -> bool {
                 GitTab::Init => { app.git_init_action(); }
                 GitTab::Push => { app.git_hold_start(GitTab::Push); }
                 GitTab::Pull => { app.run_git_preset(GitTab::Pull); }
+            GitTab::Workflows => { app.apply_workflow(); }
                 _ => {}
             },
             _ => {}

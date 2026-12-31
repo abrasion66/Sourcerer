@@ -19,6 +19,7 @@ impl SplashInfo {
     pub fn negative(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = true; self.rainbow = false; self.color = Theme::ERR; self.until = None; }
     pub fn colored(&mut self, action: impl Into<String>, color: Color, sticky: bool) { self.jitter(); self.action = action.into(); self.color = color; self.rainbow = false; self.negative = sticky; self.until = if sticky { None } else { Some(Instant::now() + Duration::from_secs(1)) }; }
     pub fn rainbow(&mut self, action: impl Into<String>) { self.jitter(); self.action = action.into(); self.negative = true; self.rainbow = true; self.since = Some(Instant::now()); self.until = None; }
+    pub fn progress(&mut self, action: String) { if self.action.is_empty() { self.jitter(); } self.action = action; self.negative = true; self.rainbow = false; self.color = Theme::WARN; self.until = None; }
     pub fn close_negative(&mut self) -> bool { if self.negative && !self.action.is_empty() { self.action.clear(); self.negative = false; true } else { false } }
     pub fn render(&self, frame: &mut Frame) {
         if self.action.is_empty() || (!self.negative && !self.until.is_some_and(|u| Instant::now() < u)) { return; }

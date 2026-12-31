@@ -13,13 +13,13 @@ fn init_terminal() -> ratatui::DefaultTerminal {
     let term = ratatui::init();
     let _ = execute!(io::stdout(), EnableMouseCapture);
     let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES | KeyboardEnhancementFlags::REPORT_EVENT_TYPES | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES));
-    let _ = write!(io::stdout(), "\u{1b}[?1003h\u{1b}[?1006h");
+    let _ = write!(io::stdout(), "\u{1b}[?1004h\u{1b}[?1003h\u{1b}[?1006h");
     let _ = io::stdout().flush();
     term
 }
 
 fn restore_terminal() {
-    let _ = write!(io::stdout(), "\u{1b}[?1003l\u{1b}[?1006l");
+    let _ = write!(io::stdout(), "\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[?2004l\u{1b}[<u\u{1b}[=0;1u");
     let _ = io::stdout().flush();
     let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags); let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
@@ -114,6 +114,7 @@ fn main() -> io::Result<()> {
     res
 }
 
+fn hold_progress(app: &mut App, label: &str, t0: std::time::Instant) -> bool { let e = t0.elapsed().as_secs_f64(); if e >= 2.0 { app.splash_info.close_negative(); true } else { let n = ((e / 2.0) * 20.0) as usize; app.splash_info.progress(format!("{label} [{}{}] {}%", "█".repeat(n), "░".repeat(20 - n), (e / 2.0 * 100.0) as u32)); false } }
 fn poll_git(app: &mut App) {
     if let Some(ref rx) = app.git_rx {
         if let Ok((ok, lbl, out)) = rx.try_recv() {
@@ -145,7 +146,7 @@ fn poll_restore(app: &mut App) {
     if let Some(ref rx) = app.restore_rx {
         if let Ok((ok, name)) = rx.try_recv() {
             app.restore_rx = None;
-            if ok { app.modified_files.clear(); app.file_diffs.clear(); app.rebuild_tree(); app.load_selected_preview(); app.status_message = format!("✓ Archive restaurée : {name}"); }
+            if ok { app.modified_files.clear(); app.sync_mtimes(); app.file_diffs.clear(); app.rebuild_tree(); app.load_selected_preview(); app.status_message = format!("✓ Archive restaurée : {name}"); }
             else { app.status_message = format!("✗ Échec restauration : {name}"); }
             play_alert_sound(app.sound_mode, !ok);
         }
@@ -178,7 +179,7 @@ fn poll_cargo(app: &mut App, term: &mut ratatui::DefaultTerminal) {
             let elapsed = app.cargo_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0); let link_elapsed = app.cargo_link_started.take().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
             app.confirm_cancel_cargo = false;
             if let Some(cmd) = app.cargo_running.take() {
-                if ok && (cmd.starts_with("cargo build") || cmd.starts_with("cargo run")) { app.modified_files.clear(); app.file_diffs.clear(); }
+                if ok && (cmd.starts_with("cargo build") || cmd.starts_with("cargo run")) { app.modified_files.clear(); app.sync_mtimes(); app.file_diffs.clear(); }
                 if ok && cmd.starts_with("cargo build") && elapsed > 0.05 {
                     let (_, loc) = estimation::count_rust_stats(&app.root_dir.join("src"));
                     estimation::save_build_stat(&app.project_bin_name(), elapsed, loc, app.cargo_units, link_elapsed);
@@ -211,33 +212,34 @@ fn poll_cargo(app: &mut App, term: &mut ratatui::DefaultTerminal) {
 }
 
 fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::mpsc::Receiver<ClipEvent>) -> io::Result<()> {
+    let mut window_focused = true;
     while !app.should_quit {
         while let Ok(ev) = clip_rx.try_recv() {
             match ev {
                 ClipEvent::ValidCommand { hash, cmd } => {
                     if let Some(cargo_cmd) = App::contains_cargo_cmd(&cmd) {
                         let relancer = cmd.trim_start().starts_with("BIP RELANCER"); let auto_ok = cargo_cmd.starts_with("cargo clippy") || cargo_cmd.starts_with("cargo test") || cargo_cmd.starts_with("cargo check");
-                        if auto_ok && app.cargo_running.is_none() && (relancer || !app.handled_hashes.contains(&hash)) {
+                        if auto_ok && app.cargo_running.is_none() {
                             app.handled_hashes.insert(hash); clipboard::save_hash(hash);
                             app.cargo_return_pending = relancer || cmd.trim_start().starts_with("BIP RETOUR");
                             app.launch_custom_cargo(cargo_cmd);
-                        } else if auto_ok && app.cargo_running.is_some() && !app.handled_hashes.contains(&hash) { app.status_message = format!("Cargo en cours, recopie apres : {cargo_cmd}"); } else if auto_ok && app.cargo_running.is_none() { app.status_message = "Deja lance : BIP RELANCER pour relancer".into(); } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
+                        } else if auto_ok && app.cargo_running.is_some() { app.status_message = format!("Cargo en cours, recopie apres : {cargo_cmd}"); } else if app.cargo_running.is_none() && app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
                             app.pending_cmd = Some((hash, cmd)); app.status_message = format!("Confirmer : {cargo_cmd} ?"); play_alert_sound(app.sound_mode, false);
                         }
                     }
-                    else if !app.handled_hashes.contains(&hash) { let ok = app.execute_auto_cmd(hash, cmd); play_alert_sound(app.sound_mode, !ok); }
+                    else { let ok = app.execute_auto_cmd(hash, cmd); play_alert_sound(app.sound_mode, !ok); }
                 }
-                ClipEvent::CommitTag { hash, msg } if !app.handled_hashes.contains(&hash) => {
+                ClipEvent::CommitTag { hash, msg } => {
                     app.handled_hashes.insert(hash); clipboard::save_hash(hash); app.add_todo(msg); play_alert_sound(app.sound_mode, false);
                 }
-                ClipEvent::Incomplete { hash } if !app.handled_hashes.contains(&hash) => { app.status_message = "⚠ Bloc incomplet (# BIP manquant)".into(); }
-                _ => {}
+                ClipEvent::Incomplete => { app.status_message = "⚠ Bloc incomplet (# BIP manquant)".into(); }
             }
         }
         app.tick = app.tick.wrapping_add(1);
         if app.tick.is_multiple_of(200) { app.refresh_last_archive(); }
+        if app.tick.is_multiple_of(20) { app.watch_external(); }
         if app.self_exec_now { app.self_exec_now = false; self_exec_sourcerer(&app.root_dir); }
-        if app.open_tui_editor { app.open_tui_editor = false; if let Some(n) = app.nodes.get(app.selected_index) { let (_, cmd, _) = App::editor_fish_cmd(&n.path); restore_terminal(); let _ = Command::new("fish").args(["-c", &cmd]).status(); *term = init_terminal(); app.refresh_view(); } }
+        if app.open_tui_editor { app.open_tui_editor = false; if let Some(n) = app.nodes.get(app.selected_index) { let (bin, cmd, _) = App::editor_fish_cmd(&n.path); while event::poll(Duration::ZERO).unwrap_or(false) { let _ = event::read(); } restore_terminal(); let st = if bin == "xdg-open" { Command::new("fish").args(["-c", &cmd]).status() } else { Command::new(&bin).arg(&n.path).status() }; while event::poll(Duration::ZERO).unwrap_or(false) { let _ = event::read(); } *term = init_terminal(); let _ = term.clear(); app.refresh_view(); app.status_message = format!("Editeur ferme : {:?}", st.map(|s| s.code())); } }
         if app.preview_drag_dir != 0 {
             let th = term.size().map(|s| s.height).unwrap_or(30);
             let ph = th.saturating_sub(4) as usize;
@@ -251,9 +253,10 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
                 if let Some((s, _)) = app.preview_sel { app.preview_sel = Some((s, end_idx)); }
             }
         }
-        if let Some(t0) = app.cancel_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.cancel_hold = None; app.cancel_cargo(); } }
-        if let Some(t0) = app.restore_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.restore_hold = None; app.git_hold = None; app.restore_selected_archive(); } }
-        if let Some((gtab, t0)) = app.git_hold { if t0.elapsed().as_secs_f64() >= 2.0 { app.git_hold = None;
+        if let Some(t0) = app.cancel_hold { if hold_progress(app, "Annuler la commande", t0) { app.cancel_hold = None; app.cancel_cargo(); } }
+        if let Some(t0) = app.patch_hold { let e = t0.elapsed().as_secs_f64(); if e >= 2.0 { app.patch_hold = None; app.splash_info.close_negative(); app.apply_patch(); } else { let n = ((e / 2.0) * 20.0) as usize; app.splash_info.progress(format!("Appliquer le patch [{}{}] {}%", "█".repeat(n), "░".repeat(20 - n), (e / 2.0 * 100.0) as u32)); } }
+        if let Some(t0) = app.restore_hold { if hold_progress(app, "Restaurer archive", t0) { app.restore_hold = None; app.git_hold = None; app.restore_selected_archive(); } }
+        if let Some((gtab, t0)) = app.git_hold { if hold_progress(app, match gtab { crate::git::GitTab::Commit => "Commit", crate::git::GitTab::Push => "Push", _ => "Git" }, t0) { app.git_hold = None;
             match gtab { crate::git::GitTab::Commit => { if let Some(m) = app.saved_commits.get(app.commit_cursor).cloned() { app.git_dialog = None; app.run_commit_msg(&m); } } crate::git::GitTab::Push => {
             if let Some(msg) = app.saved_commits.first().cloned() {
                 app.saved_commits.clear();
@@ -282,10 +285,12 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             let mut pending_move = None;
             loop {
                 match event::read()? {
-                    Event::Mouse(me) if matches!(me.kind, crossterm::event::MouseEventKind::Moved) => { pending_move = Some(me); }
+                    Event::FocusLost => { window_focused = false; pending_move = None; }
+                    Event::FocusGained => { window_focused = true; pending_move = None; }
+                    Event::Mouse(me) if matches!(me.kind, crossterm::event::MouseEventKind::Moved) => { if window_focused { pending_move = Some(me); } }
                     Event::Mouse(me) => { if let Some(pm) = pending_move.take() { input::handle_mouse(app, pm, tw, th); } input::handle_mouse(app, me, tw, th); }
-                    Event::Key(k) => { if let Some(pm) = pending_move.take() { input::handle_mouse(app, pm, tw, th); }
-                        if k.kind == crossterm::event::KeyEventKind::Release { app.restore_hold = None; app.git_hold = None; app.cancel_hold = None; } input::handle_key(app, k); }
+                    Event::Key(k) => { pending_move = None;
+                        if k.kind == crossterm::event::KeyEventKind::Release { app.restore_hold = None; app.git_hold = None; app.cancel_hold = None; if app.patch_hold.is_some() || app.restore_hold.is_some() || app.git_hold.is_some() || app.cancel_hold.is_some() { app.splash_info.close_negative(); } app.patch_hold = None; } input::handle_key(app, k); }
                     _ => {}
                 }
                 if !event::poll(Duration::ZERO)? { break; }

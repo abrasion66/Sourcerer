@@ -1,6 +1,6 @@
 //! Rendu de la modale GitHub, onglets et commit.
 use super::config_popup::render_two_col_modal;
-use super::project_ops::{hold_span, render_expl};
+use super::project_ops::render_expl;
 use super::CommitView;
 use super::render_text_editor_popup;
 use crate::app::App;
@@ -60,6 +60,29 @@ pub fn render_git_dialog(frame: &mut Frame, app: &App, tab: GitTab, editing: boo
         ListItem::new(Line::from(Span::styled(format!(" {:<20}", t.label()), st)))
     }).collect();
     let r_col = render_two_col_modal(frame, crate::ui::GIT_PCT, 23, " 🐙 GitHub ", !app.git_right_focus, left);
+    if tab == GitTab::Workflows {
+        let dir = app.root_dir.join(".github/workflows"); let mut names: Vec<String> = std::fs::read_dir(&dir).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".yml") || n.ends_with(".yaml")).collect()).unwrap_or_default(); names.sort();
+        let configured: Vec<String> = names.iter().filter(|n| { let c = std::fs::read_to_string(dir.join(n)).unwrap_or_default(); c.contains("workflow_dispatch") || c.contains("tags:") }).cloned().collect();
+        let mut lines = vec![Line::from("")];
+        if configured.is_empty() && app.wf_checked.is_empty() && app.wf_formats.is_empty() { lines.push(Line::from(Span::styled("  ⚠ Aucun workflow configuré", Theme::err()))); } else { lines.push(Line::from(Span::styled(format!("  ✓ Workflow configuré : {}", if configured.is_empty() { "release.yml".to_string() } else { configured.join(", ") }), Theme::border_active()))); }
+        let (possible, present) = app.wf_lists(); let cw = ((r_col.width as usize).saturating_sub(6) / 3).max(14);
+lines.push(Line::from("")); lines.push(Line::from(vec![Span::styled(format!("  {:<cw$}", "Builds possibles"), Theme::tree_dir()), Span::styled(format!("{:<cw$}", "Builds présents"), Theme::tree_dir()), Span::styled("Formats", Theme::tree_dir())]));
+let fmts = [("zip", "Archive .zip"), ("tar", "Archive .tar.gz"), ("arch", "Install Arch")]; for i in 0..possible.len().max(present.len()).max(3) { let cell = |list: &Vec<(String, String, String, String, String)>, active: bool| match list.get(i) { Some((name, _, _, _, _)) => { let mark = if active && app.git_right_focus && i == app.wf_cursor { "▶ " } else { "  " }; (format!("{mark}{}", name.chars().take(cw.saturating_sub(3)).collect::<String>()), if active && app.git_right_focus && i == app.wf_cursor { Theme::tree_selected() } else { Theme::tree_file() }) } None => (String::new(), Theme::tree_file()) }; let (lt, ls) = cell(&possible, app.wf_col == 0); let (rt, rs) = cell(&present, app.wf_col == 1); let (ft, fs) = match fmts.get(i) { Some((id, label)) => { let mark = if app.wf_col == 2 && app.git_right_focus && i == app.wf_cursor { "▶ " } else { "  " }; let check = if app.wf_formats.contains(*id) { "[x] " } else { "[ ] " }; (format!("{mark}{check}{label}"), if app.wf_col == 2 && app.git_right_focus && i == app.wf_cursor { Theme::tree_selected() } else { Theme::tree_file() }) } None => (String::new(), Theme::tree_file()) }; lines.push(Line::from(vec![Span::styled(format!("  {lt:<cw$}"), ls), Span::styled(format!("{rt:<cw$}"), rs), Span::styled(ft, fs)])); }
+if possible.is_empty() && present.is_empty() { lines.push(Line::from(Span::styled("  Aucun build", Theme::line_number()))); }
+lines.push(Line::from("")); lines.push(Line::from(Span::styled(format!("  {}", "─".repeat(40)), Theme::line_number()))); lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("  Détail du build sélectionné", Theme::tree_dir())));
+let (possible, present) = app.wf_lists(); match if app.wf_col == 1 { present.get(app.wf_cursor) } else { possible.get(app.wf_cursor) } {
+    Some((name, cmd, desc, wf, deps)) => {
+        lines.push(Line::from(vec![Span::styled(format!("  {name}"), Theme::tree_selected()), Span::styled(if desc.is_empty() { String::new() } else { format!(" — {desc}") }, Theme::line_number())]));
+        lines.push(Line::from(Span::styled(format!("  Commande locale : {cmd}"), Theme::tree_file())));
+        lines.push(Line::from(Span::styled(format!("  Dépendances CI : {}", if deps.is_empty() { "aucune" } else { deps.as_str() }), Theme::tree_file())));
+        lines.push(Line::from(Span::styled(format!("  Workflow associé : {}", if wf.is_empty() { "aucun (build.md)" } else { wf.as_str() }), Theme::tree_file())));
+        lines.push(Line::from(Span::styled(if app.wf_checked.contains(name) { "  ✓ Étape ajoutée à release.yml, exécutée en fish sous builder" } else { "  ✗ Absent de release.yml, build local uniquement" }, if app.wf_checked.contains(name) { Theme::border_active() } else { Theme::line_number() })));
+    }
+    None => lines.push(Line::from(Span::styled("  Aucun build à détailler", Theme::line_number()))),
+}
+frame.render_widget(Paragraph::new(lines).block(crate::ui::modal_block(" ⚙ Workflows GitHub ", Theme::border_active(), true)), r_col); return;
+    }
     if tab == GitTab::Guide {
             let guide = vec![Line::from(""),
             Line::from(vec![Span::styled("  1. Initialiser (init) : ", Theme::tree_dir()), Span::styled("Active Git dans ce projet (1 seule fois).", Theme::tree_file())]),
@@ -115,7 +138,7 @@ pub fn render_git_dialog(frame: &mut Frame, app: &App, tab: GitTab, editing: boo
     let hold_btn = |target: GitTab, idle: &str, active_st: ratatui::style::Style| -> Span<'static> {
         if let Some((ht, t0)) = app.git_hold {
             if ht == target {
-                return hold_span(t0);
+                let _ = t0; return Span::styled(idle.to_string(), Theme::warn());
             }
         }
         Span::styled(idle.to_string(), active_st)
@@ -125,8 +148,8 @@ pub fn render_git_dialog(frame: &mut Frame, app: &App, tab: GitTab, editing: boo
     else if tab == GitTab::Commit {
         let total_c = app.saved_commits.len();
         let cv = build_commit_view(app, r_panes[0].width, r_panes[0].height);
-        let c_btn = if let Some((_, t0)) = app.git_hold {
-            hold_span(t0)
+        let c_btn = if app.git_hold.is_some() {
+            Span::styled(" [ Maintien en cours... ] ", Theme::warn())
         } else {
             let lbl = format!(" [  git commit ({} fichier(s))  ] ", app.git_staged_set.len());
             Span::styled(lbl, if total_c == 0 || app.git_staged_set.is_empty() { Theme::inactive() } else { Theme::tree_selected() })
@@ -172,7 +195,8 @@ pub fn render_git_dialog(frame: &mut Frame, app: &App, tab: GitTab, editing: boo
         GitTab::Push => "Push (git push) : envoie vos commits locaux en ligne sur GitHub pour sauvegarder ou partager votre travail.",
         GitTab::Pull => "Pull (git pull) : télécharge et applique les dernières modifications présentes sur votre dépôt GitHub.",
         GitTab::Log => "Historique (git log) : affiche les commits enregistrés et indique s'ils sont déjà envoyés sur GitHub.",
-        GitTab::Guide => ""
+        GitTab::Workflows => "Workflows (CI) : builds automatiques GitHub.",
+            GitTab::Guide => ""
     };
     render_expl(frame, expl, r_panes[1]);
 }

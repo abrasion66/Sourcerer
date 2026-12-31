@@ -3,6 +3,7 @@
 use super::{ActivePane, App, TreeNode};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 impl App {
     pub fn clamp_scrolls(&mut self, tw: u16, th: u16) {
@@ -64,11 +65,14 @@ impl App {
             }
         }
     }
-    pub fn move_up(&mut self) { match self.active_pane { ActivePane::Tree if self.selected_index > 0 => { self.selected_index -= 1; self.load_selected_preview(); } ActivePane::Preview => { self.preview_scroll = self.preview_scroll.saturating_sub(1); } _ => {} } }
-    pub fn move_down(&mut self) { match self.active_pane { ActivePane::Tree if self.selected_index + 1 < self.nodes.len() => { self.selected_index += 1; self.load_selected_preview();
+    pub fn move_up(&mut self) { if self.patch_plan.is_some() { self.cancel_patch(); } match self.active_pane { ActivePane::Tree if self.selected_index > 0 => { self.selected_index -= 1; self.load_selected_preview(); } ActivePane::Preview => { self.preview_scroll = self.preview_scroll.saturating_sub(1); } _ => {} } }
+    pub fn move_down(&mut self) { if self.patch_plan.is_some() { self.cancel_patch(); } match self.active_pane { ActivePane::Tree if self.selected_index + 1 < self.nodes.len() => { self.selected_index += 1; self.load_selected_preview();
         } ActivePane::Preview if self.preview_scroll + 1 < self.preview_lines.len() => { self.preview_scroll += 1; } _ => {} } }
-    pub fn page_up(&mut self) { self.preview_scroll = self.preview_scroll.saturating_sub(15); }
-    pub fn page_down(&mut self) { if !self.preview_lines.is_empty() { self.preview_scroll = (self.preview_scroll + 15).min(self.preview_lines.len() - 1); } }
+    pub fn page_up(&mut self) { if self.active_pane == ActivePane::Tree { if self.patch_plan.is_some() { self.cancel_patch(); } self.selected_index = self.selected_index.saturating_sub(15); self.load_selected_preview(); } else { self.preview_scroll = self.preview_scroll.saturating_sub(15); } }
+    pub fn page_down(&mut self) { if self.active_pane == ActivePane::Tree { if self.patch_plan.is_some() { self.cancel_patch(); }
+            if !self.nodes.is_empty() { self.selected_index = (self.selected_index + 15).min(self.nodes.len() - 1); self.load_selected_preview(); } } else if !self.preview_lines.is_empty() { self.preview_scroll = (self.preview_scroll + 15).min(self.preview_lines.len() - 1); } }
+    pub fn tree_home(&mut self) { if self.active_pane == ActivePane::Tree { if self.patch_plan.is_some() { self.cancel_patch(); } self.selected_index = 0; self.load_selected_preview(); } else { self.preview_scroll = 0; } }
+    pub fn tree_end(&mut self) { if self.active_pane == ActivePane::Tree { if self.patch_plan.is_some() { self.cancel_patch(); } self.selected_index = self.nodes.len().saturating_sub(1); self.load_selected_preview(); } else { self.preview_scroll = self.preview_lines.len().saturating_sub(1); } }
     pub fn nav_list(cursor: &mut usize, len: usize, delta: isize) { if len > 0 { *cursor = (*cursor as isize + delta).clamp(0, len as isize - 1) as usize; } }
     pub fn nav_scroll(scroll: &mut usize, delta: isize) { *scroll = (*scroll as isize + delta).max(0) as usize; }
     pub fn nav_expandable(cursor: &mut usize, expanded: Option<usize>, scroll: &mut usize, len: usize, delta: isize) {
@@ -84,14 +88,15 @@ impl App {
 
     pub fn toggle_pane(&mut self) { self.active_pane = if self.active_pane == ActivePane::Tree { ActivePane::Preview } else { ActivePane::Tree }; }
     pub fn editor_fish_cmd(path: &Path) -> (String, String, bool) {
-        let ed = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "xdg-open".into());
-        let bin = ed.split_whitespace().next().unwrap_or("xdg-open").to_string();
+        let ed = std::env::var("VISUAL").ok().filter(|v| !v.trim().is_empty()).or_else(|| std::env::var("EDITOR").ok().filter(|v| !v.trim().is_empty())).unwrap_or_else(|| ["micro", "hx", "helix", "nvim", "vim", "nano", "kak", "vi"].iter().find(|b| Path::new(&format!("/usr/bin/{b}")).exists() || Path::new(&format!("/usr/local/bin/{b}")).exists()).map(|b| b.to_string()).unwrap_or_else(|| "xdg-open".into()));
+        let bin = ed.split_whitespace().next().unwrap_or("xdg-open").rsplit("/").next().unwrap_or("xdg-open").to_string();
         let is_tui = matches!(bin.as_str(), "hx" | "helix" | "nvim" | "vim" | "vi" | "nano" | "micro" | "kak");
         (bin, format!("{ed} '{}'", path.display().to_string().replace('\'', "'\\''")), is_tui)
     }
     pub fn open_selected_in_editor(&mut self) -> bool {
         let Some(node) = self.nodes.get(self.selected_index).cloned() else { return false; };
         if node.is_dir { self.status_message = "⚠ Sélectionnez un fichier (pas un dossier)".into(); return false; }
+        if crate::app::archive_patch::is_tar_name(&node.name) { self.start_patch_archive(Some(node.path.clone())); return false; }
         let (bin, cmd, is_tui) = Self::editor_fish_cmd(&node.path);
         if is_tui { return true; }
         match Self::spawn_fish_bg(&cmd, &self.root_dir) {
@@ -105,7 +110,46 @@ impl App {
         let Some(node) = self.nodes.get(self.selected_index).cloned() else { self.preview_title = "Aucun élément".into(); self.preview_lines.clear(); return; };
         let rel = self.rel_path(&node.path);
         if node.is_dir { self.preview_title = format!("Dossier : {rel}/"); self.preview_lines = Vec::new(); return; }
-        self.preview_title = rel;
+        self.preview_title = rel.clone();
+        if [".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.zst", ".zip"].iter().any(|e| node.name.ends_with(e)) {
+            if !self.patch_auto_suppress { self.start_patch_archive(Some(node.path.clone())); if self.patch_plan.is_some() { return; } }
+            self.preview_title = format!("{rel} (archive) - Espace 2s : patch");
+            match Command::new("7z").args(["l", "-ba", &node.path.display().to_string()]).output() {
+                Ok(o) if o.status.success() => {
+                    let raw = String::from_utf8_lossy(&o.stdout).into_owned();
+                    let mut entries: Vec<(String, bool, u64)> = Vec::new();
+                    for l in raw.lines() {
+                        let parts: Vec<&str> = l.split_whitespace().collect();
+                        if parts.len() < 6 { continue; }
+                        let size: u64 = parts[3].parse().unwrap_or(0);
+                        let name = parts[5..].join(" ");
+                        let clean = name.trim_start_matches("./").trim_end_matches(char::from(47)).to_string();
+                        if clean.is_empty() { continue; }
+                        let is_dir = parts[2].starts_with(char::from(68)) || name.ends_with(char::from(47));
+                        entries.push((clean, is_dir, size));
+                    }
+                    let ext_w = entries.iter().filter(|(_, d, _)| !d).filter_map(|(n, _, _)| n.rsplit(char::from(46)).next().filter(|e| !e.contains(char::from(47)))).map(|e| e.chars().count()).max().unwrap_or(2).max(2);
+                    let mut lines = vec!["Maintenir Espace 2s pour appliquer le patch, relacher avant la fin = rien ecrase".into(), String::new(), format!("Archive : {} entree(s)", entries.len()), String::new()];
+                    for (idx, (path, is_dir, size)) in entries.iter().enumerate() {
+                        let comps: Vec<&str> = path.split(char::from(47)).collect();
+                        let depth = comps.len() - 1;
+                        let last_of = |level: usize, comps: &[&str]| -> bool { let parent = &comps[..level]; let mut last = comps[level]; for (p2, _, _) in &entries { let c2: Vec<&str> = p2.split(char::from(47)).collect(); if c2.len() > level && &c2[..level] == parent { last = c2[level]; } } last == comps[level] };
+                        let mut prefix = String::new();
+                        for level in 0..depth { prefix.push_str(if last_of(level, &comps) { "    " } else { "│   " }); }
+                        if depth > 0 { prefix.push_str(if last_of(depth, &comps) { "└── " } else { "├── " }); }
+                        let base = comps[depth];
+                        let (stem, ext) = if *is_dir { (format!("{base}/"), String::new()) } else if let Some((st, e)) = base.rsplit_once(char::from(46)) { if st.is_empty() { (base.to_string(), String::new()) } else { (st.to_string(), e.to_string()) } } else { (base.to_string(), String::new()) };
+                        let _ = idx;
+                        if *is_dir { lines.push(format!("{ext:<ext_w$} {prefix}{stem}")); } else { lines.push(format!("{ext:<ext_w$} {prefix}{stem}  ({})", Self::fmt_size(*size))); }
+                    }
+                    if lines.len() <= 2 { lines.push("[Archive vide]".into()); }
+                    self.preview_lines = lines;
+                }
+                Ok(o) => { self.preview_lines = vec![format!("Erreur archive : {}", String::from_utf8_lossy(&o.stderr).trim())]; }
+                Err(e) => { self.preview_lines = vec![format!("Erreur archive : {e}")]; }
+            }
+            return;
+        }
         match fs::read(&node.path) {
             Ok(bytes) if bytes.iter().take(1024).any(|&b| b == 0) => { self.preview_lines = vec![format!("[Fichier binaire — {} octet(s)]", bytes.len())]; }
             Ok(bytes) => {

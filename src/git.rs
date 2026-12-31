@@ -2,10 +2,10 @@
 //! Piege : set_remote peut echouer, toujours verifier le retour
 //! avant d'afficher un succes a l'utilisateur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GitTab { Init, Status, Commit, Push, Pull, Log, Guide }
+pub enum GitTab { Init, Status, Commit, Push, Pull, Log, Workflows, Guide }
 
 impl GitTab {
-    pub const ALL: [GitTab; 7] = [GitTab::Init, GitTab::Status, GitTab::Commit, GitTab::Push, GitTab::Pull, GitTab::Log, GitTab::Guide];
+    pub const ALL: [GitTab; 8] = [GitTab::Init, GitTab::Status, GitTab::Commit, GitTab::Push, GitTab::Pull, GitTab::Log, GitTab::Workflows, GitTab::Guide];
     pub fn label(self) -> &'static str {
         match self {
             GitTab::Init => "Initialiser (init)",
@@ -14,6 +14,7 @@ impl GitTab {
             GitTab::Push => "Push (envoyer)",
             GitTab::Pull => "Pull (récupérer)",
             GitTab::Log => "Historique (log)",
+            GitTab::Workflows => "Workflows (CI)",
             GitTab::Guide => "Guide / Aide",
         }
     }

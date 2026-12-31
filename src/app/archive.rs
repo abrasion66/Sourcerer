@@ -93,6 +93,8 @@ impl App {
             let p_str = path.display().to_string();
             let extracted = if name.ends_with(".7z") {
                 Command::new("7z").args(["x", "-aoa", &p_str, &format!("-o{}", tmp.display())]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+            } else if [".tar",".tar.gz",".tgz",".tar.xz",".tar.zst"].iter().any(|e| name.ends_with(e)) {
+                Command::new("tar").args(["-xf", &p_str, "-C", &tmp.display().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
             } else {
                 Command::new("unzip").args(["-o", &p_str, "-d", &tmp.display().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
             };
@@ -141,10 +143,18 @@ impl App {
         if let Ok(rd) = fs::read_dir(&self.archive_dir) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().into_owned();
-                if (n.ends_with(".7z") || n.ends_with(".zip")) && (n.starts_with(&format!("{proj}_")) || n.contains(&format!("_{proj}.")) || n.contains(&format!("_{proj}_"))) {
+                if [".7z",".zip",".tar",".tar.gz",".tgz",".tar.xz",".tar.zst"].iter().any(|e| n.ends_with(e)) && (n.starts_with(&format!("{proj}_")) || n.contains(&format!("_{proj}.")) || n.contains(&format!("_{proj}_"))) {
                     if let Ok(meta) = e.metadata() { if let Ok(mt) = meta.modified() {
                         let dt = fmt_sys_time(mt, false);
                         found.push((mt, n, e.path(), meta.len(), dt)); } }
+                }
+            }
+        }
+        if let Ok(rd) = fs::read_dir(&self.root_dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if [".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.zst"].iter().any(|x| n.ends_with(x)) && !found.iter().any(|x| x.2 == e.path()) {
+                    if let Ok(meta) = e.metadata() { if let Ok(mt) = meta.modified() { found.push((mt, n, e.path(), meta.len(), fmt_sys_time(mt, false))); } }
                 }
             }
         }

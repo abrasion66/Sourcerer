@@ -14,7 +14,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::{fs, thread, time::Duration};
 
 #[derive(Debug, Clone)]
-pub enum ClipEvent { ValidCommand { hash: u64, cmd: String }, CommitTag { hash: u64, msg: String }, Incomplete { hash: u64 } }
+pub enum ClipEvent { ValidCommand { hash: u64, cmd: String }, CommitTag { hash: u64, msg: String }, Incomplete }
 
 fn xdg_dir(env_key: &str, fallback_sub: &str) -> PathBuf {
     std::env::var_os(env_key).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback_sub))).unwrap_or_else(std::env::temp_dir)
@@ -49,32 +49,41 @@ pub fn read_both() -> (String, String) {
 
 pub fn spawn_watcher() -> Receiver<ClipEvent> {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let saved = load_saved_hash();
-        let (mut last_clip, mut last_prim) = (saved, saved);
-        loop {
-            for (primary, last_h) in [(false, &mut last_clip), (true, &mut last_prim)] {
-                if let Some(txt) = get_clipboard_text(primary) {
-                    let h = hash_str(&txt);
-                    if h != *last_h && h != LAST_SELF_HASH.load(Ordering::Relaxed) && !txt.trim().is_empty() {
-                        *last_h = h;
-                        let clean_txt = txt.replace(char::from(13), "").replace(char::from(160), " ");
-                        let tr = clean_txt.trim();
-                        if tr.starts_with("TODO:") && !tr.contains(char::from(10)) {
-                            if let Some(body) = tr.strip_suffix("# BIP") {
-                                let msg = body.strip_prefix("TODO:").unwrap_or("").trim();
-                                if !msg.is_empty() { let _ = tx.send(ClipEvent::CommitTag { hash: h, msg: msg.into() }); }
-                            } else { let _ = tx.send(ClipEvent::Incomplete { hash: h }); }
-                        } else if let Some(start) = ["BIP FORCE #", "BIP RETOUR", "BIP #", "cls;"].iter().filter_map(|pat| tr.match_indices(pat).find(|(i, _)| *i == 0 || tr.as_bytes()[i - 1] == 10).map(|(i, _)| i)).min() {
-                            let c = tr[start..].trim();
-                            let _ = tx.send(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into() } } else { ClipEvent::Incomplete { hash: h } });
-                        }
-                    }
+    let saved = load_saved_hash();
+    let last_sent = std::sync::Arc::new(std::sync::Mutex::new((0u64, std::time::Instant::now() - Duration::from_secs(10))));
+    for primary in [false, true] {
+        let tx = tx.clone(); let last_sent = last_sent.clone();
+        thread::spawn(move || {
+            let mut args: Vec<&str> = vec!["--no-newline"];
+            if primary { args.push("--primary"); }
+            args.extend(["--watch", "python3", "-c", "import sys; d=sys.stdin.buffer.read(); sys.stdout.buffer.write(d+bytes([0])); sys.stdout.buffer.flush()"]);
+            let Ok(mut child) = Command::new("wl-paste").args(&args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return; };
+            let Some(out) = child.stdout.take() else { return; };
+            let mut reader = std::io::BufReader::new(out);
+            let mut first = true;
+            loop {
+                let mut buf = Vec::new();
+                match std::io::BufRead::read_until(&mut reader, 0, &mut buf) { Ok(0) | Err(_) => break, Ok(_) => {} }
+                if buf.last() == Some(&0) { buf.pop(); }
+                let txt = String::from_utf8_lossy(&buf).into_owned();
+                let h = hash_str(&txt);
+                if first { first = false; if h == saved { continue; } }
+                if h == LAST_SELF_HASH.load(Ordering::Relaxed) || txt.trim().is_empty() { continue; }
+                let clean_txt = txt.replace(char::from(13), "").replace(char::from(160), " ");
+                let tr = clean_txt.trim();
+                let ev = if tr.starts_with("TODO:") && !tr.contains(char::from(10)) {
+                    match tr.strip_suffix("# BIP") { Some(body) => { let msg = body.strip_prefix("TODO:").unwrap_or("").trim(); if msg.is_empty() { None } else { Some(ClipEvent::CommitTag { hash: h, msg: msg.into() }) } } None => Some(ClipEvent::Incomplete) }
+                } else if let Some(start) = ["BIP FORCE #", "BIP RETOUR", "BIP #", "cls;"].iter().filter_map(|pat| tr.match_indices(pat).find(|(i, _)| *i == 0 || tr.as_bytes()[i - 1] == 10).map(|(i, _)| i)).min() {
+                    let c = tr[start..].trim();
+                    Some(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into() } } else { ClipEvent::Incomplete })
+                } else { None };
+                if let Some(ev) = ev {
+                    let mut ls = last_sent.lock().unwrap_or_else(|e| e.into_inner());
+                    if h != ls.0 || ls.1.elapsed() >= Duration::from_millis(1500) { *ls = (h, std::time::Instant::now()); let _ = tx.send(ev); }
                 }
             }
-            thread::sleep(Duration::from_millis(350));
-        }
-    });
+        });
+    }
     rx
 }
 
@@ -84,7 +93,7 @@ fn run_wl_copy(args: &[&str], data: &[u8]) {
         std::thread::spawn(move || { let _ = child.wait(); });
     }
 }
-pub fn clear() { LAST_SELF_HASH.store(hash_str(""), Ordering::Relaxed); run_wl_copy(&[], b""); run_wl_copy(&["--primary"], b""); }
+pub fn clear() { LAST_SELF_HASH.store(hash_str(" "), Ordering::Relaxed); run_wl_copy(&[], b" "); run_wl_copy(&["--primary"], b" "); }
 pub enum Dest { Primary, Both }
 pub fn write(dest: Dest, text: &str) {
     LAST_SELF_HASH.store(hash_str(text), Ordering::Relaxed);
@@ -97,6 +106,7 @@ pub fn write_file_uri(path: &std::path::Path) { run_wl_copy(&["--type", "text/ur
 pub fn default_archive_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Documents") }
 pub fn default_projects_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("GITHUB") }
 pub struct ConfigPaths<'a> { pub archive: &'a std::path::Path, pub projects: &'a std::path::Path, pub export: &'a std::path::Path }
+#[allow(clippy::too_many_arguments)]
 pub fn save_config(sound: u8, fmt: &str, lvl: u8, paths: ConfigPaths<'_>, verbose: [u8; 4], gh_user: &str, last_proj: &std::path::Path, makepkg: usize) {
     write_if_changed(&config_path(), &format!("[sound]
 mode = {sound}
@@ -116,7 +126,8 @@ profile = {makepkg}
 last = {}
 ", paths.archive.display(), paths.projects.display(), paths.export.display(), verbose[0], verbose[1], verbose[2], verbose[3], last_proj.display()));
 }
-pub fn load_config() -> (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String, Option<PathBuf>, usize) {
+pub type LoadedConfig = (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String, Option<PathBuf>, usize);
+pub fn load_config() -> LoadedConfig {
     let raw = fs::read_to_string(config_path()).unwrap_or_default();
     let get = |k: &str| raw.lines().find_map(|l| l.trim().strip_prefix(k).and_then(|r| r.trim().strip_prefix(char::from(61))).map(|v| v.trim().to_string()));
     let sound = get("mode").and_then(|v| v.parse().ok()).filter(|&m| m <= 3).unwrap_or(3);

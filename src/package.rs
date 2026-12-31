@@ -38,8 +38,106 @@ Categories=Development;Utility;
             Err(e) => { self.status_message = format!("✗ Erreur .desktop : {e}"); }
         }
     }
-    pub fn open_makepkg_modal(&mut self) { self.close_all_modals(); self.makepkg_modal = Some(self.makepkg_last.min(5)); }
-    pub fn run_makepkg_install(&mut self, profile: usize) { self.makepkg_last = profile.min(5); self.save_cfg();
+    pub fn parse_build_md(&mut self) { self.build_variants.clear(); let Ok(txt) = fs::read_to_string(self.root_dir.join("build.md")) else { if self.root_dir.join("PKGBUILD").is_file() { self.build_variants.push(("Build du projet".into(), "makepkg -f".into(), "PKGBUILD".into(), String::new(), String::new())); } return; }; let mut cur: Option<(String, Vec<String>, String, String, String)> = None; let push_cur = |cur: &mut Option<(String, Vec<String>, String, String, String)>, out: &mut Vec<(String, String, String, String, String)>| { if let Some((n, cmds, d, w, deps)) = cur.take() { if !cmds.is_empty() { out.push((n, cmds.join("; "), d, w, deps)); } } }; for line in txt.lines() { let l = line.trim(); if let Some(name) = l.strip_prefix("## ") { push_cur(&mut cur, &mut self.build_variants); cur = Some((name.trim().to_string(), Vec::new(), String::new(), String::new(), String::new())); } else if let Some((_, cmds, desc, wf, deps)) = &mut cur { if let Some(d) = l.strip_prefix("> ") { *desc = d.trim().to_string(); } else if let Some(w) = l.strip_prefix("workflow:") { *wf = w.trim().to_string(); } else if let Some(d) = l.strip_prefix("deps:") { *deps = d.trim().to_string(); } else if !l.is_empty() && !l.starts_with("```") && !l.starts_with("#") { cmds.push(l.to_string()); } } } push_cur(&mut cur, &mut self.build_variants); }
+    pub fn open_makepkg_modal(&mut self) { self.parse_build_md(); let exists = self.root_dir.join(".github/workflows/release.yml").is_file(); let builds: Vec<String> = self.build_variants.iter().filter(|(_, _, _, wf, _)| wf == "release.yml").map(|(n, _, _, _, _)| n.clone()).collect(); let label = if exists { if builds.is_empty() { "release.yml".to_string() } else { format!("release.yml — {}", builds.join(", ")) } } else { "Créer le workflow de base (release.yml)".to_string() }; self.workflow_entry = Some((label, exists)); self.close_all_modals(); self.makepkg_modal = Some(self.makepkg_last.min(6 + self.build_variants.len())); }
+    pub fn auto_builds(&self) -> Vec<(String, String, String, String, String)> {
+        let bin = self.project_bin_name();
+        let mk = |name: &str, flags: &str, extra: &str, desc: &str, deps: &str| (format!("sourcerer-{name}"), format!("env RUSTFLAGS='{flags}' cargo build --release --locked{extra}; mkdir -p dist; cp target/release/{bin} dist/{bin}-{name}"), desc.to_string(), "release.yml".to_string(), deps.to_string());
+        vec![
+            mk("generic", "-C target-cpu=x86-64", "", "Paquet générique x86-64, tourne partout", ""),
+            mk("v3", "-C target-cpu=x86-64-v3", "", "x86-64-v3 AVX2, CPU récents", ""),
+            mk("native", "-C target-cpu=native", "", "Optimisé pour le CPU du runner GitHub, pas le tien", ""),
+            mk("super", "-C target-cpu=native", " --config profile.release.lto=true --config profile.release.codegen-units=1 --config profile.release.strip=true", "Natif + LTO + strip, build lent", ""),
+            ("sourcerer-bolt".to_string(), format!("env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/{bin} -o dist/{bin}-bolt -split-functions -split-all-cold -split-eh -dyno-stats"), "SUPER + réordonnancement BOLT du binaire".to_string(), "release.yml".to_string(), "bolt".to_string()),
+        ]
+    }
+    pub fn workflow_builds(&self) -> Vec<(String, String, String, String, String)> { let mut v = self.auto_builds(); v.extend(self.build_variants.iter().cloned()); v }
+        pub fn wf_lists(&self) -> (Vec<(String, String, String, String, String)>, Vec<(String, String, String, String, String)>) { let all = self.workflow_builds(); (all.iter().filter(|(n, _, _, _, _)| !self.wf_checked.contains(n)).cloned().collect(), all.iter().filter(|(n, _, _, _, _)| self.wf_checked.contains(n)).cloned().collect()) }
+pub fn workflow_yaml(&self) -> String {
+        let all = self.workflow_builds(); let sel: Vec<_> = all.iter().filter(|(n, _, _, _, _)| self.wf_checked.contains(n)).cloned().collect();
+        let mut deps: Vec<String> = Vec::new();
+        for (_, _, _, _, d) in &sel { for w in d.split_whitespace() { if !deps.iter().any(|x| x == w) { deps.push(w.to_string()); } } }
+        if sel.is_empty() { if let Some(d) = self.build_variants.iter().map(|(_, _, _, _, d)| d.clone()).find(|d| !d.is_empty()) { deps = d.split_whitespace().map(|w| w.to_string()).collect(); } }
+        let mut steps = String::new();
+        if sel.is_empty() { steps.push_str("      - name: Build release artifacts
+        run: |
+          chmod +x ./release
+          su - builder -c 'cd $GITHUB_WORKSPACE && ./release'
+"); }
+        for (n, cmd, _, _, _) in &sel { let mut esc = String::new(); for c in cmd.chars() { if c == char::from(39) { esc.push_str(&format!("{0}{1}{0}{0}", char::from(39), char::from(92))); } else { if [92, 34, 36, 96].contains(&(c as u32)) { esc.push(char::from(92)); } esc.push(c); } }; steps.push_str(&format!("      - name: Build {n}
+        run: su - builder -c \"cd $GITHUB_WORKSPACE && fish -c '{esc}'\"
+")); }
+
+        let bin = self.project_bin_name();
+        if self.wf_formats.contains("zip") && !deps.iter().any(|x| x == "zip") { deps.push("zip".to_string()); }
+        let mut pack = String::new();
+        for (n, _, _, _, _) in &sel {
+            let suffix = n.strip_prefix("sourcerer-").unwrap_or(n.as_str());
+            let file = format!("{bin}-{suffix}");
+            if self.wf_formats.contains("zip") { pack.push_str(&format!("      - name: Package {n} zip\n        run: |\n          mkdir -p dist/pkg-{suffix}\n          cp dist/{file} dist/pkg-{suffix}/{bin}\n          cp README.md dist/pkg-{suffix}/ 2>/dev/null || true\n          cd dist/pkg-{suffix} && zip -r ../{file}.zip . && cd ../..\n          rm -rf dist/pkg-{suffix}\n")); }
+            if self.wf_formats.contains("tar") { pack.push_str(&format!("      - name: Package {n} tar\n        run: |\n          mkdir -p dist/pkg-{suffix}\n          cp dist/{file} dist/pkg-{suffix}/{bin}\n          cp README.md dist/pkg-{suffix}/ 2>/dev/null || true\n          tar -czf dist/{file}.tar.gz -C dist/pkg-{suffix} .\n          rm -rf dist/pkg-{suffix}\n")); }
+            if self.wf_formats.contains("arch") { let pkgname = if sel.len() == 1 { bin.clone() } else { file.clone() }; pack.push_str(&format!("      - name: Package {n} arch\n        run: |\n          VERSION=$(echo \"$GITHUB_REF_NAME\" | sed 's/^v//')\n          case \"$VERSION\" in *[!0-9.]*) VERSION=0.0.0;; esac\n          printf '%s\n' \"pkgname={pkgname}\" \"pkgver=$VERSION\" \"pkgrel=1\" \"pkgdesc={bin}\" \"arch=('x86_64')\" \"license=('unknown')\" \"options=('!strip')\" \"package() {{ install -Dm755 \\\"$startdir/dist/{file}\\\" \\\"$pkgdir/usr/bin/{bin}\\\"; }}\" > PKGBUILD\n          chown builder:builder PKGBUILD\n          su - builder -c \"cd $GITHUB_WORKSPACE && makepkg -f --noconfirm\"\n          cp -f *.pkg.tar.* dist/\n")); }
+        }
+        steps.push_str(&pack);
+        let fmts: Vec<&str> = ["zip", "tar", "arch"].into_iter().filter(|f| self.wf_formats.contains(*f)).collect();
+        let names: Vec<&str> = sel.iter().map(|(n, _, _, _, _)| n.as_str()).collect();
+        let yml = format!("name: Release
+# sourcerer-variants: {}
+# sourcerer-formats: {}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git rust fish {}
+      - uses: actions/checkout@v4
+      - name: Prepare builder
+        run: |
+          useradd -m builder
+          chown -R builder:builder $GITHUB_WORKSPACE
+{}      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp -f *.pkg.tar.* dist/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist/*
+          if-no-files-found: error
+  release:
+    needs: build
+    if: startsWith(github.ref, \"refs/tags/\")
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*
+", names.join(","), fmts.join(","), deps.join(" "), steps);
+        yml
+    }
+    pub fn apply_workflow(&mut self) { self.parse_build_md(); let yml = self.workflow_yaml(); let dir = self.root_dir.join(".github/workflows"); let _ = fs::create_dir_all(&dir);
+        match fs::write(dir.join("release.yml"), yml) { Ok(()) => { self.status_message = format!("Workflow appliqué : {} variante(s)", self.wf_checked.len()); self.rebuild_tree(); } Err(e) => self.status_message = format!("Erreur workflow : {e}") }
+    }
+    pub fn run_workflow(&mut self) { if self.root_dir.join(".github/workflows/release.yml").is_file() { self.status_message = "Workflow GitHub : release.yml".into(); self.launch_custom_cargo("gh workflow run release.yml".into()); } else { self.status_message = "Aucun release.yml : Entrée pour le créer".into(); } }
+    pub fn save_workflow_if_changed(&mut self) { let content = fs::read_to_string(self.root_dir.join(".github/workflows/release.yml")).unwrap_or_default(); let marker: Option<std::collections::HashSet<String>> = content.lines().find_map(|l| l.trim().strip_prefix("# sourcerer-variants:")).map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()); let fmt_marker: Option<std::collections::HashSet<String>> = content.lines().find_map(|l| l.trim().strip_prefix("# sourcerer-formats:")).map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()); let changed = (match &marker { Some(m) => *m != self.wf_checked, None => !self.wf_checked.is_empty() }) || (match &fmt_marker { Some(m) => *m != self.wf_formats, None => !self.wf_formats.is_empty() }); if changed { self.apply_workflow(); } }
+    pub fn run_makepkg_install(&mut self, profile: usize) { self.makepkg_last = profile; self.save_cfg(); if profile == 6 + self.build_variants.len() { match &self.workflow_entry { Some((_, true)) => self.run_workflow(), _ => { if self.wf_checked.is_empty() { self.wf_checked = self.build_variants.iter().filter(|(_, _, _, wf, _)| wf == "release.yml").map(|(n, _, _, _, _)| n.clone()).collect(); } self.apply_workflow(); } } return; }
+        if profile >= 6 { if let Some((name, cmd, _, _, _)) = self.build_variants.get(profile - 6).cloned() { self.status_message = format!("Build du projet : {name}"); self.launch_custom_cargo(cmd); } return; }
         let bin = self.project_bin_name();
         let ver = self.package_field("version").map(|v| v.replace(char::from(45), "_")).unwrap_or_else(|| "0.1.0".into());
         let desc = self.package_desc(&bin);

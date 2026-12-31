@@ -38,7 +38,7 @@ pub fn render_cancel_cargo_popup(frame: &mut Frame, cmd: &str, hold: Option<std:
     let area = crate::ui::modal_area_pct(frame, crate::ui::CANCEL_CARGO_PCT);
     let clean = cmd.replace(" --color never", "");
     let lines = vec![Line::from(""), Line::from(vec![Span::styled("Interrompre la commande : ", Theme::tree_file()), Span::styled(clean, Theme::warn())]), Line::from(""),
-        Line::from(vec![(if let Some(t0) = hold { project_ops::hold_span(t0) } else { Span::styled("[ Maintenir Espace/Clic 2s : Arrêter ]", Theme::warn()) }), Span::styled("    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Continuer", Theme::line_number())])];
+        Line::from(vec![Span::styled(if hold.is_some() { "[ Maintien en cours... ]" } else { "[ Maintenir Espace/Clic 2s : Arrêter ]" }, Theme::warn()), Span::styled("    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Continuer", Theme::line_number())])];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚠ Commande en cours ", Theme::warn()), Theme::warn(), true)), area);
 }
 

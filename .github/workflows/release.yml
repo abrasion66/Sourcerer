@@ -1,0 +1,65 @@
+name: Release
+# sourcerer-variants: sourcerer-bolt
+# sourcerer-formats: zip,arch
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git rust fish bolt zip
+      - uses: actions/checkout@v4
+      - name: Prepare builder
+        run: |
+          useradd -m builder
+          chown -R builder:builder $GITHUB_WORKSPACE
+      - name: Build sourcerer-bolt
+        run: su - builder -c "cd $GITHUB_WORKSPACE && fish -c 'env RUSTFLAGS='\''-C target-cpu=native -C link-arg=-Wl,--emit-relocs'\'' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/sourcerer -o dist/sourcerer-bolt -split-functions -split-all-cold -split-eh -dyno-stats'"
+      - name: Package sourcerer-bolt zip
+        run: |
+          mkdir -p dist/pkg-bolt
+          cp dist/sourcerer-bolt dist/pkg-bolt/sourcerer
+          cp README.md dist/pkg-bolt/ 2>/dev/null || true
+          cd dist/pkg-bolt && zip -r ../sourcerer-bolt.zip . && cd ../..
+          rm -rf dist/pkg-bolt
+      - name: Package sourcerer-bolt arch
+        run: |
+          VERSION=$(echo "$GITHUB_REF_NAME" | sed 's/^v//')
+          case "$VERSION" in *[!0-9.]*) VERSION=0.0.0;; esac
+          printf '%s
+' "pkgname=sourcerer" "pkgver=$VERSION" "pkgrel=1" "pkgdesc=sourcerer" "arch=('x86_64')" "license=('unknown')" "options=('!strip')" "package() { install -Dm755 \"$startdir/dist/sourcerer-bolt\" \"$pkgdir/usr/bin/sourcerer\"; }" > PKGBUILD
+          chown builder:builder PKGBUILD
+          su - builder -c "cd $GITHUB_WORKSPACE && makepkg -f --noconfirm"
+          cp -f *.pkg.tar.* dist/
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp -f *.pkg.tar.* dist/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist/*
+          if-no-files-found: error
+  release:
+    needs: build
+    if: startsWith(github.ref, "refs/tags/")
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*

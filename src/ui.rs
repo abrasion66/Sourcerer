@@ -89,7 +89,7 @@ pub fn wrap_code_lines<'a>(lines: &'a [String], inner_width: usize, kind: Syntax
         let ci: Vec<(usize, char)> = content.char_indices().collect();
         if ci.len() <= avail {
             let mut spans = vec![Span::styled(format!("{:>width$} | ", idx + 1, width = w), Theme::line_number())];
-            spans.extend(style_segment(content.as_str(), kind));
+            if let Some(rest) = content.strip_prefix("A JOUR") { spans.push(Span::styled("A JOUR", Theme::ok().add_modifier(Modifier::BOLD))); spans.extend(style_segment(rest, kind)); } else { spans.extend(style_segment(content.as_str(), kind)); }
             out.push(Line::from(spans)); continue;
         }
         let step = avail.saturating_sub(2).max(1);
@@ -102,7 +102,7 @@ pub fn wrap_code_lines<'a>(lines: &'a [String], inner_width: usize, kind: Syntax
             let b_end = ci.get(pos + take).map(|(b, _)| *b).unwrap_or(content.len());
             let gutter = if first { format!("{:>width$} | ", idx + 1, width = w) } else { format!("{:>width$} | ", ">", width = w) };
             let mut spans = vec![Span::styled(gutter, if first { Theme::line_number() } else { Theme::border_active() })];
-            spans.extend(style_segment(&content[b_start..b_end], kind));
+            if let Some(rest) = content[b_start..b_end].strip_prefix("A JOUR") { spans.push(Span::styled("A JOUR", Theme::ok().add_modifier(Modifier::BOLD))); spans.extend(style_segment(rest, kind)); } else { spans.extend(style_segment(&content[b_start..b_end], kind)); }
             if !is_last { spans.push(Span::styled(" >", Theme::border_active())); }
             out.push(Line::from(spans)); pos += take; first = false;
         }
@@ -236,9 +236,13 @@ pub fn render(frame: &mut Frame, app: &App) {
             _ if is_main => Theme::line_number().add_modifier(Modifier::BOLD),
             _ => Theme::line_number(),
         };
+        let is_tar = crate::app::archive_patch::is_tar_name(&n.name);
         let ext_col = format!("{:<w$} ", n.ext, w = ext_w);
         let lbl = if n.is_dir { format!("{}/", n.stem) } else { n.stem.clone() };
-        let mut li = ListItem::new(Line::from(vec![Span::styled(ext_col, ext_st), Span::styled(&n.prefix, p_st), Span::styled(lbl, st)])); if is_hov { li = li.style(Theme::tree_hover()); } li
+        let pfx = if mod_st.is_some() { if n.prefix.is_empty() { "◆".to_string() } else { n.prefix.replacen("── ", "◆ ", 1) } } else { n.prefix.clone() };
+        let mut spans = Vec::new();
+        if is_tar { let total = ext_col.chars().count() + lbl.chars().count(); let head = (app.tick / 6) % (total + 8); let sweep = |i: usize| { let d = (i as isize - head as isize).abs(); let v = match d { 0 => 255, 1 => 228, 2 => 200, _ => 168 }; Style::default().fg(Color::Rgb(v, v, v)).add_modifier(Modifier::BOLD) }; for (i, ch) in ext_col.chars().enumerate() { spans.push(Span::styled(ch.to_string(), sweep(i))); } spans.push(Span::styled(pfx.clone(), p_st)); let off = ext_col.chars().count(); for (i, ch) in lbl.chars().enumerate() { spans.push(Span::styled(ch.to_string(), sweep(off + i))); } } else { spans.push(Span::styled(ext_col, ext_st)); spans.push(Span::styled(pfx.clone(), p_st)); spans.push(Span::styled(lbl, st)); }
+        let mut li = ListItem::new(Line::from(spans)); if is_hov { li = li.style(Theme::tree_hover()); } li
     }).collect();
     let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.selected_index)); }
     frame.render_stateful_widget(List::new(items).block(Block::default().title(format!(" [{}] ", if app.startup_picker.is_some() { std::borrow::Cow::Borrowed("") } else { std::borrow::Cow::Owned(app.root_name().unwrap_or_default()) }))
@@ -272,7 +276,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c, app.cancel_hold); } }
     if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
     if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
-    if let Some(cur) = app.makepkg_modal { modals::render_makepkg_popup(frame, cur); }
+    if let Some(cur) = app.makepkg_modal { modals::render_makepkg_popup(frame, cur, &app.build_variants, &app.workflow_entry); }
     if let Some(tab) = app.clip_viewer { modals::render_clip_popup(frame, app, tab); }
     if app.modal == Some(crate::app::Modal::Todo) { modals::render_todo_popup(frame, app); }
     render_bottom_bar(frame, app, main[2]);
@@ -346,7 +350,7 @@ let mut ls = ListState::default(); ls.select(Some(selected));
     frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
 }
 
-pub const CONFIG_PCT: (u16, u16) = (74, 46); pub const CRATES_PCT: (u16, u16) = (80, 56); pub const GIT_PCT: (u16, u16) = (84, 66); pub const CANCEL_CARGO_PCT: (u16, u16) = (58, 36); pub const DESTROY_PCT: (u16, u16) = (62, 42); pub const DIR_PICKER_PCT: (u16, u16) = (64, 68); pub const EDITOR_PCT: (u16, u16) = (72, 44); pub const EXPORT_PCT: (u16, u16) = (66, 74); pub const LOG_PCT: (u16, u16) = (86, 76); pub const CARGO_OUT_PCT: (u16, u16) = (78, 74); pub const TODO_PCT: (u16, u16) = (68, 52); pub const CLIP_PCT: (u16, u16) = (76, 72); pub const MAKEPKG_SIZE: (u16, u16) = (44, 12); pub const CARGO_SIZE: (u16, u16) = (56, 12);
+pub const CONFIG_PCT: (u16, u16) = (74, 46); pub const CRATES_PCT: (u16, u16) = (80, 56); pub const GIT_PCT: (u16, u16) = (84, 66); pub const CANCEL_CARGO_PCT: (u16, u16) = (58, 36); pub const DESTROY_PCT: (u16, u16) = (62, 42); pub const DIR_PICKER_PCT: (u16, u16) = (64, 68); pub const EDITOR_PCT: (u16, u16) = (72, 44); pub const EXPORT_PCT: (u16, u16) = (66, 74); pub const LOG_PCT: (u16, u16) = (86, 76); pub const CARGO_OUT_PCT: (u16, u16) = (78, 74); pub const TODO_PCT: (u16, u16) = (68, 52); pub const CLIP_PCT: (u16, u16) = (76, 72); pub fn makepkg_size(variants: &[(String, String, String, String, String)]) -> (u16, u16) { let w = variants.iter().map(|(n, _, d, w, _)| (n.chars().count() + 14).max(d.chars().count() + w.chars().count() + 16)).max().unwrap_or(44).clamp(56, 80) as u16; (w, if variants.is_empty() { 17 } else { 20 + variants.len() as u16 }) } pub const CARGO_SIZE: (u16, u16) = (56, 12);
 pub fn modal_area_pct(frame: &mut Frame, pct: (u16, u16)) -> Rect { modal_area(frame, pct.0, pct.1) }
 pub fn centered_fixed(size: (u16, u16), area: Rect) -> Rect { let w = size.0.min(area.width.saturating_sub(4)); let h = size.1.min(area.height.saturating_sub(2)); Rect::new(area.x + area.width.saturating_sub(w) / 2, area.y + area.height.saturating_sub(h) / 2, w, h) }
 pub fn modal_area(frame: &mut Frame, percent_x: u16, percent_y: u16) -> Rect { let area = centered_rect(percent_x, percent_y, frame.area()); frame.render_widget(Clear, area); area }
