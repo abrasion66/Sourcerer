@@ -48,7 +48,7 @@ Categories=Development;Utility;
             mk("v3", "-C target-cpu=x86-64-v3", "", "x86-64-v3 AVX2, CPU récents", ""),
             mk("native", "-C target-cpu=native", "", "Optimisé pour le CPU du runner GitHub, pas le tien", ""),
             mk("super", "-C target-cpu=native", " --config profile.release.lto=true --config profile.release.codegen-units=1 --config profile.release.strip=true", "Natif + LTO + strip, build lent", ""),
-            ("sourcerer-bolt".to_string(), format!("env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/{bin} -o dist/{bin}-bolt -split-functions -split-all-cold -split-eh -dyno-stats"), "SUPER + réordonnancement BOLT du binaire".to_string(), "release.yml".to_string(), "bolt".to_string()),
+            ("sourcerer-bolt".to_string(), format!("env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/{bin} -o dist/{bin}-bolt -split-functions -split-all-cold -split-eh -dyno-stats"), "SUPER + réordonnancement BOLT du binaire".to_string(), "release.yml".to_string(), "llvm-bolt".to_string()),
         ]
     }
     pub fn workflow_builds(&self) -> Vec<(String, String, String, String, String)> { let mut v = self.auto_builds(); v.extend(self.build_variants.iter().cloned()); v }
