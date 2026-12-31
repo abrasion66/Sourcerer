@@ -36,8 +36,7 @@ jobs:
         run: |
           VERSION=$(echo "$GITHUB_REF_NAME" | sed 's/^v//')
           case "$VERSION" in *[!0-9.]*) VERSION=0.0.0;; esac
-          printf '%s
-' "pkgname=sourcerer" "pkgver=$VERSION" "pkgrel=1" "pkgdesc=sourcerer" "arch=('x86_64')" "license=('unknown')" "options=('!strip')" "package() { install -Dm755 \"$startdir/dist/sourcerer-bolt\" \"$pkgdir/usr/bin/sourcerer\"; }" > PKGBUILD
+          printf '%s\n' "pkgname=sourcerer" "pkgver=$VERSION" "pkgrel=1" "pkgdesc=sourcerer" "arch=('x86_64')" "license=('unknown')" "options=('!strip')" "package() { install -Dm755 \"$startdir/dist/sourcerer-bolt\" \"$pkgdir/usr/bin/sourcerer\"; }" > PKGBUILD
           chown builder:builder PKGBUILD
           su - builder -c "cd $GITHUB_WORKSPACE && makepkg -f --noconfirm"
           cp -f *.pkg.tar.* dist/
