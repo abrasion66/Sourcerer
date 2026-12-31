@@ -216,7 +216,7 @@ impl App {
     pub fn copy_file(&mut self, path: &std::path::Path, msg: impl Into<String>) { crate::clipboard::write_file_uri(path); self.notify_color(format!("{} → 2e (Ctrl+V)", msg.into()), crate::theme::Theme::OK, false); }
     pub fn git_init_action(&mut self) { self.git_dialog = None; match crate::git::init_repo(&self.root_dir) { Ok(m) => { self.git_is_repo_cache = true; self.rebuild_tree(); self.status_message = m; } Err(e) => self.status_message = format!("✗ {}", e) } }
     pub fn git_hold_start(&mut self, tab: crate::git::GitTab) { self.git_hold.get_or_insert_with(|| (tab, std::time::Instant::now())); }
-    pub fn git_select_tab(&mut self, tab: crate::git::GitTab) { if tab.enabled(self.git_is_repo_cache) { self.git_dialog = Some((tab, false, String::new(), 0)); } }
+    pub fn git_select_tab(&mut self, tab: crate::git::GitTab) { if tab != crate::git::GitTab::Workflows && matches!(&self.git_dialog, Some((crate::git::GitTab::Workflows, _, _, _))) { self.save_workflow_if_changed(); } if tab.enabled(self.git_is_repo_cache) { self.git_dialog = Some((tab, false, String::new(), 0)); } }
     pub fn refresh_view(&mut self) { self.rebuild_tree(); self.load_selected_preview(); }
     pub fn run_git_preset(&mut self, tab: crate::git::GitTab) {
         self.git_dialog = None;
