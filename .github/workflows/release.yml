@@ -1,5 +1,5 @@
 name: Release
-# sourcerer-variants: sourcerer-bolt
+# sourcerer-variants: bolt
 # sourcerer-formats: zip,arch
 
 on:
@@ -23,20 +23,24 @@ jobs:
         run: |
           useradd -m builder
           chown -R builder:builder $GITHUB_WORKSPACE
-      - name: Build sourcerer-bolt
-        run: su - builder -c "cd $GITHUB_WORKSPACE && fish -c 'env RUSTFLAGS='\''-C target-cpu=native -C link-arg=-Wl,--emit-relocs'\'' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1; mkdir -p dist; llvm-bolt target/release/sourcerer -o dist/sourcerer-bolt -split-functions -split-all-cold -split-eh -dyno-stats'"
-      - name: Package sourcerer-bolt zip
+      - name: Build bolt
+        run: |
+          env RUSTFLAGS='-C target-cpu=native -C link-arg=-Wl,--emit-relocs' cargo build --release --locked --config profile.release.lto=true --config profile.release.codegen-units=1
+          mkdir -p dist
+          llvm-bolt target/release/sourcerer -o dist/sourcerer-bolt -split-functions -split-all-cold -split-eh -dyno-stats
+        shell: fish
+      - name: Package bolt zip
         run: |
           mkdir -p dist/pkg-bolt
           cp dist/sourcerer-bolt dist/pkg-bolt/sourcerer
           cp README.md dist/pkg-bolt/ 2>/dev/null || true
           cd dist/pkg-bolt && zip -r ../sourcerer-bolt.zip . && cd ../..
           rm -rf dist/pkg-bolt
-      - name: Package sourcerer-bolt arch
+      - name: Package bolt arch
         run: |
           VERSION=$(echo "$GITHUB_REF_NAME" | sed 's/^v//')
           case "$VERSION" in *[!0-9.]*) VERSION=0.0.0;; esac
-          printf '%s\n' "pkgname=sourcerer" "pkgver=$VERSION" "pkgrel=1" "pkgdesc=sourcerer" "arch=('x86_64')" "license=('unknown')" "options=('!strip')" "package() { install -Dm755 \"$startdir/dist/sourcerer-bolt\" \"$pkgdir/usr/bin/sourcerer\"; }" > PKGBUILD
+          printf '%s\n' "pkgname=sourcerer" "pkgver=$VERSION" "pkgrel=1" "pkgdesc=sourcerer" "arch=('x86_64')" "license=('unknown')" "options=('!strip')" 'package() { install -Dm755 "$startdir/dist/sourcerer-bolt" "$pkgdir/usr/bin/sourcerer"; }' > PKGBUILD
           chown builder:builder PKGBUILD
           su - builder -c "cd $GITHUB_WORKSPACE && makepkg -f --noconfirm"
           cp -f *.pkg.tar.* dist/
