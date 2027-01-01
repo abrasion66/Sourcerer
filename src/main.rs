@@ -3,6 +3,7 @@
 //! repart pas seule, balise de relance prevue. Une seule instance.
 mod app; mod package; mod autofix; mod crates_upd; mod git; mod clipboard; mod estimation; mod input; mod modals; mod theme; mod ui; mod splash_info;
 mod toplevel;
+mod atspi_focus;
 use app::{App, CargoMsg};
 use clipboard::ClipEvent;
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
@@ -252,6 +253,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
     let mut window_focused = true;
     let (click_tx, click_rx) = std::sync::mpsc::channel::<std::time::Instant>();
     let (app_tx, app_rx) = std::sync::mpsc::channel::<String>(); crate::toplevel::spawn(app_tx);
+    let (focus_tx, focus_rx) = std::sync::mpsc::channel::<bool>(); crate::atspi_focus::spawn(focus_tx);
     for (_path, mut dev) in evdev::enumerate() {
         if dev.supported_keys().is_some_and(|k| k.contains(evdev::KeyCode::BTN_LEFT)) {
             let tx = click_tx.clone();
@@ -286,11 +288,15 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             }
         }
         app.tick = app.tick.wrapping_add(1);
+        while let Ok(f) = focus_rx.try_recv() { app.input_focused = Some(f); }
         while let Ok(app_id) = app_rx.try_recv() { if app.auto_send_pending && app.auto_send_ref_app.as_deref().is_some_and(|r| r != app_id) { app.auto_send_click = false; app.auto_send_ref_app = None; app.auto_send_since = None; app.auto_send_delay_ms = 2000; } app.active_app_id = Some(app_id); }
         while let Ok(click_at) = click_rx.try_recv() { if app.auto_send_pending && !window_focused && app.auto_send_armed_at.is_some_and(|a| click_at > a + std::time::Duration::from_millis(300)) { app.auto_send_click = true; app.auto_send_ref_app = app.active_app_id.clone(); app.auto_send_since = None; } }
         if app.auto_send_pending {
             if window_focused { app.auto_send_since = None; app.splash_info.countdown("Retour prêt, va dans le chat pour l envoi".into()); }
+            else if app.active_app_id.as_deref().is_some_and(|a| a.contains("floorp")) && app.input_focused == Some(true) { app.fire_auto_send(); }
+            else if app.active_app_id.as_deref().is_some_and(|a| a.contains("floorp")) { if !app.auto_focus_tried { app.auto_focus_tried = true; crate::atspi_focus::grab_input(); } app.auto_send_since = None; app.splash_info.countdown("Retour prêt, activation de la saisie".into()); }
             else if !app.auto_send_click { app.auto_send_since = None; app.splash_info.countdown("Retour prêt, clique dans le chat pour armer l envoi".into()); }
+            else if app.input_focused == Some(false) { app.auto_send_since = None; app.splash_info.countdown("Retour prêt, clique dans la zone de saisie".into()); }
             else {
                 let since = *app.auto_send_since.get_or_insert_with(std::time::Instant::now);
                 let restant = std::time::Duration::from_millis(app.auto_send_delay_ms).saturating_sub(since.elapsed());

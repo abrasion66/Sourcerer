@@ -236,7 +236,7 @@ Commande :
     }
     pub fn auto_send_return(&mut self) {
         if !self.auto_send { return; }
-        self.auto_send_pending = true; self.auto_send_since = None; self.auto_send_click = !self.window_focused; self.auto_send_ref_app = if self.window_focused { None } else { self.active_app_id.clone() }; self.auto_send_armed_at = Some(std::time::Instant::now());
+        self.auto_send_pending = true; self.auto_focus_tried = false; self.auto_send_since = None; self.auto_send_click = !self.window_focused; self.auto_send_ref_app = if self.window_focused { None } else { self.active_app_id.clone() }; self.auto_send_armed_at = Some(std::time::Instant::now());
         self.status_message = "🤖 Retour prêt, envoi dès que tu es dans le chat".into();
     }
     pub fn fire_auto_send(&mut self) {
