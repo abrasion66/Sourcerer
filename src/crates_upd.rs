@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 
+fn curl_text(url: &str) -> String {
+    let ua = format!("sourcerer/{}", env!("CARGO_PKG_VERSION"));
+    Command::new("curl").args(["-fsSL", "--connect-timeout", "5", "--max-time", "15", "-A", &ua, url])
+        .output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Clone)]
 pub struct CrateRow {
     pub name: String,
@@ -74,7 +81,7 @@ fn fetch_all(root: &Path) -> Vec<CrateRow> {
     let mut in_deps = false;
     for l in toml_txt.lines() {
         let tr = l.trim();
-        if tr.starts_with('[') { in_deps = tr == "[dependencies]"; continue; }
+        if tr.starts_with('[') { in_deps = matches!(tr, "[dependencies]" | "[dev-dependencies]" | "[build-dependencies]"); continue; }
         if in_deps && !tr.is_empty() && !tr.starts_with('#') {
             if let Some((k, v)) = tr.split_once('=') {
                 let name = k.trim().to_string();
@@ -92,7 +99,7 @@ fn fetch_all(root: &Path) -> Vec<CrateRow> {
         }).unwrap_or(decl_v);
         let Some(cur_t) = parse_ver(&cur_v) else { out.push(CrateRow { name, current: cur_v, minor_upd: None, major_bump: None, pre_upd: None, desc: String::new(), repo: String::new(), choice: 0, checked: false }); continue; };
         let url = format!("https://crates.io/api/v1/crates/{name}");
-        let json = Command::new("curl").args(["-fsSL", "-A", "sourcerer/0.1", &url]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let json = curl_text(&url);
         let (mut minor_upd, mut major_bump, mut pre_upd) = (None, None, None);
         let desc = json_str(&json, "description"); let repo = json_str(&json, "repository");
         let (mut best_min, mut best_maj, mut best_pre) = (cur_t, cur_t, cur_t);
@@ -120,7 +127,7 @@ pub fn set_cargo_toml_ver(root: &Path, crate_name: &str, new_ver: &str) -> bool 
     for l in txt.lines() {
         let tr = l.trim();
         if tr.starts_with(&format!("{crate_name} ")) || tr.starts_with(&format!("{crate_name}=")) {
-            let base = l.find("version").unwrap_or(0);
+            let Some(base) = l.find("version").or_else(|| tr.split(char::from(61)).nth(1).filter(|v| v.trim().starts_with(char::from(34))).map(|_| 0)) else { out.push(l.to_string()); continue; };
             if let Some(q1_rel) = l[base..].find(char::from(34)) {
                 let q1 = base + q1_rel;
                 if let Some(q2_rel) = l[q1 + 1..].find(char::from(34)) {
@@ -131,7 +138,7 @@ pub fn set_cargo_toml_ver(root: &Path, crate_name: &str, new_ver: &str) -> bool 
         }
         out.push(l.to_string());
     }
-    if changed { return fs::write(&p, out.join(std::str::from_utf8(&[10]).unwrap_or(""))).is_ok(); }
+    if changed { let mut s = out.join(&char::from(10).to_string()); if txt.ends_with(char::from(10)) { s.push(char::from(10)); } return fs::write(&p, s).is_ok(); }
     changed
 }
 
@@ -167,13 +174,13 @@ pub fn spawn_release(name: String, repo: String, ver: String) -> Receiver<(Strin
         let title = format!("{name} → {ver}");
         let slug = repo.trim_end_matches(char::from(47)).split("github.com/").nth(1).unwrap_or("").trim_end_matches(".git").to_string();
         if slug.split(char::from(47)).count() < 2 { let _ = tx.send((title, "Repo GitHub introuvable pour cette crate.".into())); return; }
-        let curl = |url: String| Command::new("curl").args(["-fsSL", "-A", "sourcerer/0.1", &url]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        
         for tag in [format!("v{ver}"), ver.clone()] {
-            let json = curl(format!("https://api.github.com/repos/{slug}/releases/tags/{tag}"));
+            let json = curl_text(&format!("https://api.github.com/repos/{slug}/releases/tags/{tag}"));
             let body = json_str(&json, "body");
             if !body.trim().is_empty() { let _ = tx.send((title, clean_notes(&body))); return; }
         }
-        let cl = curl(format!("https://raw.githubusercontent.com/{slug}/HEAD/CHANGELOG.md"));
+        let cl = curl_text(&format!("https://raw.githubusercontent.com/{slug}/HEAD/CHANGELOG.md"));
         if let Some(pos) = cl.find(&ver) {
             let start = cl[..pos].rfind("
 #").unwrap_or(0);
@@ -207,7 +214,7 @@ pub fn render_popup(frame: &mut Frame, rows: &[CrateRow], cursor: usize, _col: u
         let boxx = if r.target().is_none() && r.choice==0 { "·" } else if r.checked { "☑" } else { "☐" };
         let cible = r.target().map(|v| format!("→ {v}")).unwrap_or_else(|| "✓ à jour".into());
         let choix = match r.choice { 1=>"mineure", 2=>"majeure", 3=>match r.target().unwrap_or("") { v if v.contains("alpha")=>"alpha", v if v.contains("beta")=>"beta", v if v.contains("rc")=>"rc", _=>"préversion" }, _=>"garder" };
-        let st = if sel { Theme::tree_selected() } else if r.choice==3 && r.checked { Theme::restored() } else if r.choice==2 && r.checked { Theme::warn() } else if r.choice==1 && r.checked { Theme::ok() } else { Theme::code_text() };
+        let st = if sel { Theme::sel_hover() } else if r.choice==3 && r.checked { Theme::restored() } else if r.choice==2 && r.checked { Theme::warn() } else if r.choice==1 && r.checked { Theme::ok() } else { Theme::code_text() };
         Row::new([Cell::from(format!("{boxx} {}", r.name)), Cell::from(r.current.clone()), Cell::from(cible), Cell::from(choix)]).style(st)
     }).collect();
     let table = Table::new(t_rows,[Constraint::Percentage(34),Constraint::Percentage(22),Constraint::Percentage(22),Constraint::Percentage(22)]).header(header).block(block);

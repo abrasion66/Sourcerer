@@ -6,4 +6,10 @@ edition = "2021"
 [dependencies]
 arboard = { version = "3.4", default-features = false, features = ["wayland-data-control"] }
 crossterm = "0.29.0"
+evdev = "0.13.2"
 ratatui = "0.30.2"
+wayland-client = "0.31.15"
+wayland-protocols-wlr = "0.3.12"
+[package.metadata.sourcerer]
+depends = ["bash", "git", "wl-clipboard", "python"]
+optdepends = ["7zip", "zip", "unzip", "curl", "desktop-file-utils", "procps-ng"]

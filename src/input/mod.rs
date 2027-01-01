@@ -11,7 +11,7 @@ use crate::ui::centered_rect;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
-pub(super) fn config_cat_rows(cat: usize) -> usize { match cat { 0 | 3 => 4, 2 => 3, 4 => 1, _ => 2 } }
+pub(super) fn config_cat_rows(cat: usize) -> usize { match cat { 2 => 4, 1 => 3, 3 | 4 => 1, _ => 2 } }
 pub(super) fn list_offset(cur: usize, view_h: usize, margin: usize) -> usize { cur.saturating_sub(view_h.saturating_sub(margin)) }
 pub(super) fn list_modal_index(col: u16, row: u16, w: u16, h: u16, spec: ((u16, u16), usize, usize, usize)) -> Option<usize> { let (pct, len, cur, margin) = spec; let (x0, y0, mw, mh) = mrect_pct(pct, w, h);
     if col > x0 && col < x0 + mw.saturating_sub(1) && row > y0 && row < y0 + mh.saturating_sub(1) { let idx = list_offset(cur, mh.saturating_sub(2) as usize, margin) + (row - y0 - 1) as usize; if idx < len { return Some(idx); } } None }
@@ -25,7 +25,7 @@ pub fn dropdown_bounds(app: &crate::app::App, m_idx: usize) -> (u16, usize, u16)
     if m_idx == 2 {
         let ps = &app.projects_cache;
         let w = ps.iter().map(|(n, _)| n.chars().count() as u16 + 6).max().unwrap_or(24).max(24);
-        (x, ps.len().max(1) + 2, w)
+        (x, ps.len().max(1) + 3, w)
     } else {
         let it = crate::app::App::menu_items(m_idx);
         let w = it.iter().map(|s| s.chars().count() as u16).max().unwrap_or(16).max(16) + 4;
@@ -37,8 +37,7 @@ pub fn top_item_at(col: u16) -> Option<usize> {
     else if col < 43 { Some(3) } else if col < 54 { Some(4) } else { None }
 }
 pub(super) fn paste_into(txt: &mut String, cur: &mut usize) {
-    let (cb, pr) = crate::clipboard::read_both();
-    let src = if cb != "(Vide)" { cb } else if pr != "(Vide)" { pr } else { return; };
+    let Some(src) = crate::clipboard::read_first_nonempty() else { return; };
     let ins: String = src.lines().next().unwrap_or("").trim().chars().filter(|c| !c.is_control()).collect();
     if ins.is_empty() { return; }
     let mut v: Vec<char> = txt.chars().collect(); let pos = (*cur).min(v.len());
@@ -55,7 +54,7 @@ pub(super) fn edit_line_key(k: &KeyEvent, txt: &mut String, cur: &mut usize, all
         KeyCode::End => { *cur = len; true }
         KeyCode::Delete if *cur < len => { let mut v: Vec<char> = txt.chars().collect(); v.remove(*cur); *txt = v.into_iter().collect(); true }
         KeyCode::Backspace if *cur > 0 => { let mut v: Vec<char> = txt.chars().collect(); v.remove(*cur - 1); *txt = v.into_iter().collect(); *cur -= 1; true }
-        KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) && !c.is_control() && (allow_slash || c != '/') => { let mut v: Vec<char> = txt.chars().collect(); v.insert(*cur, c); *txt = v.into_iter().collect(); *cur += 1; true }
+        KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) && !c.is_control() && (allow_slash || c != '/') => { let mut v: Vec<char> = txt.chars().collect(); v.insert(*cur, if k.modifiers.contains(KeyModifiers::SHIFT) { c.to_ascii_uppercase() } else { c }); *txt = v.into_iter().collect(); *cur += 1; true }
         _ => false,
     }
 }
@@ -64,10 +63,17 @@ pub(super) fn edit_line_key(k: &KeyEvent, txt: &mut String, cur: &mut usize, all
 mod tests {
     use super::{config_cat_rows, frect, in_box, list_modal_index, list_offset, mrect_pct};
     #[test]
+    fn test_edit_line_uppercase_shift() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut txt, mut cur) = (String::new(), 0);
+        for c in [char::from(121), char::from(101), char::from(115)] { super::edit_line_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT), &mut txt, &mut cur, false); }
+        assert_eq!(txt, "YES");
+    }
+    #[test]
     fn test_input_helpers() {
-        assert_eq!(config_cat_rows(0), 4);
-        assert_eq!(config_cat_rows(1), 2);
-        assert_eq!(config_cat_rows(2), 3);
+        assert_eq!(config_cat_rows(0), 2);
+        assert_eq!(config_cat_rows(1), 3);
+        assert_eq!(config_cat_rows(2), 4);
         assert_eq!(list_offset(0, 20, 1), 0); assert_eq!(list_offset(19, 20, 1), 0); assert_eq!(list_offset(25, 20, 1), 6); assert_eq!(list_offset(25, 20, 3), 8);
         assert_eq!(mrect_pct(crate::ui::GIT_PCT, 200, 50), (16, 9, 168, 33));
         assert_eq!(frect(crate::ui::makepkg_size(&[]), 100, 40), (22, 11, 56, 17));

@@ -245,7 +245,28 @@ pub fn render(frame: &mut Frame, app: &App) {
         let lbl = if n.is_dir { format!("{}/", n.stem) } else { n.stem.clone() };
         let pfx = if mod_st.is_some() { if n.prefix.is_empty() { "◆".to_string() } else { n.prefix.replacen("── ", "◆ ", 1) } } else { n.prefix.clone() };
         let mut spans = Vec::new();
-        if is_tar { let total = ext_col.chars().count() + lbl.chars().count(); let head = (app.tick / 6) % (total + 8); let sweep = |i: usize| { let d = (i as isize - head as isize).abs(); let v = match d { 0 => 255, 1 => 228, 2 => 200, _ => 168 }; Style::default().fg(Color::Rgb(v, v, v)).add_modifier(Modifier::BOLD) }; for (i, ch) in ext_col.chars().enumerate() { spans.push(Span::styled(ch.to_string(), sweep(i))); } spans.push(Span::styled(pfx.clone(), p_st)); let off = ext_col.chars().count(); for (i, ch) in lbl.chars().enumerate() { spans.push(Span::styled(ch.to_string(), sweep(off + i))); } } else { spans.push(Span::styled(ext_col, ext_st)); spans.push(Span::styled(pfx.clone(), p_st)); spans.push(Span::styled(lbl, st)); }
+        if is_tar {
+            let total = ext_col.chars().count() + lbl.chars().count();
+            let head = (app.tick / 6) % (total + 8);
+            let sweep = |i: usize| {
+                let d = (i as isize - head as isize).abs();
+                let v = match d { 0 => 255, 1 => 228, 2 => 200, _ => 168 };
+                Style::default().fg(Color::Rgb(v, v, v))
+                    .add_modifier(Modifier::BOLD)
+            };
+            for (i, ch) in ext_col.chars().enumerate() {
+                spans.push(Span::styled(ch.to_string(), sweep(i)));
+            }
+            spans.push(Span::styled(pfx.clone(), p_st));
+            let off = ext_col.chars().count();
+            for (i, ch) in lbl.chars().enumerate() {
+                spans.push(Span::styled(ch.to_string(), sweep(off + i)));
+            }
+        } else {
+            spans.push(Span::styled(ext_col, ext_st));
+            spans.push(Span::styled(pfx.clone(), p_st));
+            spans.push(Span::styled(lbl, st));
+        }
         let mut li = ListItem::new(Line::from(spans)); if is_hov { li = li.style(Theme::tree_hover()); } li
     }).collect();
     let mut ls = ListState::default(); if !app.nodes.is_empty() { ls.select(Some(app.selected_index)); }
@@ -280,6 +301,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     if app.confirm_cancel_cargo { if let Some(ref c) = app.cargo_running { modals::render_cancel_cargo_popup(frame, c, app.cancel_hold); } }
     if let Some(ref p) = app.confirm_delete { modals::render_delete_popup(frame, p); }
     if let Some((ref txt, cur)) = app.destroy_project_modal { modals::render_destroy_project_popup(frame, app, txt, cur); }
+    if let Some((ref txt, cur)) = app.new_project_modal { modals::render_new_project_popup(frame, app, txt, cur); }
     if let Some(cur) = app.makepkg_modal { modals::render_makepkg_popup(frame, cur, &app.build_variants, &app.workflow_entry); }
     if let Some(tab) = app.clip_viewer { modals::render_clip_popup(frame, app, tab); }
     if app.modal == Some(crate::app::Modal::Todo) { modals::render_todo_popup(frame, app); }
@@ -296,7 +318,7 @@ fn render_bottom_bar(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
-    let sty = |active: bool, idx: usize| if active || app.hovered_top == Some(idx) { Theme::tree_selected() } else { Theme::status_bar() };
+    let sty = |active: bool, idx: usize| if active { Theme::tree_selected() } else if app.hovered_top == Some(idx) { Theme::tree_hover().fg(Color::White) } else { Theme::status_bar() };
     let err = app.status_message.contains("✗") || app.status_message.contains("ERREUR"); let warn = app.status_message.contains("⚠") || app.status_message.contains("⏳"); let succ = app.status_message.starts_with("✓");
     let dup = app.status_message.contains("DOUBLON") || app.status_message.contains('ℹ');
     let mut bar_spans = vec![
@@ -322,13 +344,34 @@ fn render_top_menu(frame: &mut Frame, app: &App, area: Rect) {
             None => Color::Rgb(50, 225, 90),
         };
         bar_spans.push(Span::styled(format!(" #{id_part} "), Style::default().fg(Color::Black).bg(badge_col).add_modifier(Modifier::BOLD)));
+        let tail = tail.split_once(" — ").map(|(_, t)| t).unwrap_or(tail);
+        let tail = tail.split(" →").next().unwrap_or(tail);
+        let tail = tail.split_once(" — ").map(|(_, t)| t).unwrap_or(tail);
+        let tail = tail.split(" →").next().unwrap_or(tail);
         bar_spans.push(Span::styled(format!(" {tail} "), Theme::status_bar()));
     } else {
-        let st_sty = if err { Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD) } else if warn { Style::default().fg(Color::Black).bg(Theme::WARN).add_modifier(Modifier::BOLD) } else if succ { Style::default().fg(Color::Black).bg(Theme::OK).add_modifier(Modifier::BOLD) } else if dup { Style::default().fg(Color::White).bg(Color::Blue).add_modifier(Modifier::BOLD) } else { Theme::status_bar() };
+        let st_sty = if err {
+            Style::default().fg(Color::White).bg(Color::Red)
+                .add_modifier(Modifier::BOLD)
+        } else if warn {
+            Style::default().fg(Color::Black).bg(Theme::WARN)
+                .add_modifier(Modifier::BOLD)
+        } else if succ {
+            Style::default().fg(Color::Black).bg(Theme::OK)
+                .add_modifier(Modifier::BOLD)
+        } else if dup {
+            Style::default().fg(Color::White).bg(Color::Blue)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Theme::status_bar()
+        };
         bar_spans.push(Span::styled(format!("{msg} "), st_sty));
     }
     let bar = Line::from(bar_spans);
     frame.render_widget(Paragraph::new(bar).style(Theme::status_bar()), area);
+    let (sw, sw_st) = if app.auto_send { (" Auto ● On  ", Style::default().fg(Color::Rgb(50, 225, 90)).add_modifier(Modifier::BOLD)) } else { (" Auto ○ Off ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)) };
+    let sw_area = Rect::new(area.x + area.width.saturating_sub(12), area.y, 12.min(area.width), 1);
+    frame.render_widget(Paragraph::new(Span::styled(sw, sw_st)).style(Theme::status_bar()), sw_area);
 }
 
 fn render_dropdown(frame: &mut Frame, app: &App, menu_idx: usize, selected: usize) {
@@ -338,9 +381,10 @@ fn render_dropdown(frame: &mut Frame, app: &App, menu_idx: usize, selected: usiz
         let mut v: Vec<(String, Option<Style>)> = if ps.is_empty() { vec![("(Aucun projet Cargo)".into(), None)] }
             else { ps.into_iter().map(|(n, p)| (format!("{} {n}", if p == app.root_dir { "●" } else { " " }), None)).collect() };
         v.push(("────────────────────".into(), Some(Theme::border_inactive())));
+        v.push(("  Nouveau projet".into(), Some(Theme::border_active())));
         v.push(("  Détruire projet".into(), Some(Theme::err())));
         v
-    } else { App::menu_items(menu_idx).iter().map(|s| (s.to_string(), None)).collect() };
+    } else { App::menu_items(menu_idx).iter().map(|s| (s.to_string(), if menu_idx == 0 && *s == "Archive" && !crate::app::archive_patch::has_7z() { Some(Style::default().fg(Color::DarkGray)) } else { None })).collect() };
     let area = Rect::new(x, 1, width.min(frame.area().width.saturating_sub(x)), (owned.len() as u16 + 2).min(frame.area().height.saturating_sub(1)));
     frame.render_widget(Clear, area);
     let labels: Vec<String> = owned.iter().map(|(l, _)| App::menu_norm(l)).collect();
@@ -351,10 +395,26 @@ let cut = lbl.char_indices().nth(cut_n).map(|(b, _)| b).unwrap_or(lbl.len());
 ListItem::new(Line::from(vec![Span::raw(" "), Span::styled(lbl[..cut].to_string(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)), Span::styled(lbl[cut..].to_string(), st.unwrap_or_default()), Span::raw(" ")]))
 }).collect();
 let mut ls = ListState::default(); ls.select(Some(selected));
-    frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
+    frame.render_stateful_widget(List::new(list_items).block(Block::default().borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_hover()), area, &mut ls);
 }
 
-pub const CONFIG_PCT: (u16, u16) = (74, 46); pub const CRATES_PCT: (u16, u16) = (80, 56); pub const GIT_PCT: (u16, u16) = (84, 66); pub const CANCEL_CARGO_PCT: (u16, u16) = (58, 36); pub const DESTROY_PCT: (u16, u16) = (62, 42); pub const DIR_PICKER_PCT: (u16, u16) = (64, 68); pub const EDITOR_PCT: (u16, u16) = (72, 44); pub const EXPORT_PCT: (u16, u16) = (66, 74); pub const LOG_PCT: (u16, u16) = (86, 76); pub const CARGO_OUT_PCT: (u16, u16) = (78, 74); pub const TODO_PCT: (u16, u16) = (68, 52); pub const CLIP_PCT: (u16, u16) = (76, 72); pub fn makepkg_size(variants: &[(String, String, String, String, String)]) -> (u16, u16) { let w = variants.iter().map(|(n, _, d, w, _)| (n.chars().count() + 14).max(d.chars().count() + w.chars().count() + 16)).max().unwrap_or(44).clamp(56, 80) as u16; (w, if variants.is_empty() { 17 } else { 20 + variants.len() as u16 }) } pub const CARGO_SIZE: (u16, u16) = (56, 12);
+pub const CONFIG_PCT: (u16, u16) = (74, 46);
+pub const CRATES_PCT: (u16, u16) = (80, 56);
+pub const GIT_PCT: (u16, u16) = (84, 66);
+pub const CANCEL_CARGO_PCT: (u16, u16) = (58, 36);
+pub const DESTROY_PCT: (u16, u16) = (62, 42);
+pub const DIR_PICKER_PCT: (u16, u16) = (64, 68);
+pub const EDITOR_PCT: (u16, u16) = (72, 44);
+pub const EXPORT_PCT: (u16, u16) = (66, 74);
+pub const LOG_PCT: (u16, u16) = (86, 76);
+pub const CARGO_OUT_PCT: (u16, u16) = (78, 74);
+pub const TODO_PCT: (u16, u16) = (68, 52);
+pub const CLIP_PCT: (u16, u16) = (76, 72);
+pub fn makepkg_size(variants: &[(String, String, String, String, String)]) -> (u16, u16) {
+    let w = variants.iter().map(|(n, _, d, w, _)| (n.chars().count() + 14).max(d.chars().count() + w.chars().count() + 16))
+        .max().unwrap_or(44).clamp(56, 80) as u16;
+    (w, if variants.is_empty() { 17 } else { 20 + variants.len() as u16 })
+} pub const CARGO_SIZE: (u16, u16) = (56, 12);
 pub fn modal_area_pct(frame: &mut Frame, pct: (u16, u16)) -> Rect { modal_area(frame, pct.0, pct.1) }
 pub fn centered_fixed(size: (u16, u16), area: Rect) -> Rect { let w = size.0.min(area.width.saturating_sub(4)); let h = size.1.min(area.height.saturating_sub(2)); Rect::new(area.x + area.width.saturating_sub(w) / 2, area.y + area.height.saturating_sub(h) / 2, w, h) }
 pub fn modal_area(frame: &mut Frame, percent_x: u16, percent_y: u16) -> Rect { let area = centered_rect(percent_x, percent_y, frame.area()); frame.render_widget(Clear, area); area }

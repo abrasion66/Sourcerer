@@ -11,12 +11,12 @@ sous ses profils generes.
     ## nom-de-la-variante
     > Description affichee dans le menu
     workflow: release.yml
-    commande en syntaxe fish
+    commande en syntaxe bash
 
 - ## nom : entree du menu
 - > description : affichee a cote du nom, jamais executee
 - workflow: fichier.yml : workflow 【entity-GitHub¦canonical_name=GitHub】 associe, pour le suivi CI
-- le reste : commande executee telle quelle, syntaxe fish
+- le reste : commande executee telle quelle, syntaxe bash
   (env VAR=val commande, jamais VAR=val commande)
 
 ## Exemples
@@ -50,7 +50,7 @@ une entree unique Build du projet (PKGBUILD).
 ## Workflows GitHub
 
 Onglet Workflows (CI) de la modale GitHub : cocher les variantes,
-Entrée régénère .github/workflows/release.yml (une étape fish par
+Entrée régénère .github/workflows/release.yml (une étape bash par
 variante, deps fusionnées, marqueur sourcerer-variants), R lance
 le workflow (gh), S liste les derniers runs. Aucune variante
 cochée : workflow de base sur ./release et dist/.

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 impl App {
     pub fn package_field(&self, key: &str) -> Option<String> { let toml = fs::read_to_string(self.root_dir.join("Cargo.toml")).ok()?; let mut in_pkg = false; for line in toml.lines() { let tr = line.trim(); if tr.starts_with(char::from(91)) { in_pkg = tr == "[package]"; continue; }
             if in_pkg { if let Some(v) = tr.strip_prefix(key).and_then(|r| r.trim().strip_prefix(char::from(61))) { let c = v.trim().trim_matches(char::from(34)).trim_matches(char::from(39)); if !c.is_empty() { return Some(c.into()); } } } } None }
+    pub fn package_list(&self, key: &str) -> Vec<String> { let Ok(toml) = fs::read_to_string(self.root_dir.join("Cargo.toml")) else { return Vec::new() }; let mut in_meta = false; for line in toml.lines() { let tr = line.trim(); if tr.starts_with(char::from(91)) { in_meta = tr == "[package.metadata.sourcerer]"; continue; }
+            if in_meta { if let Some(v) = tr.strip_prefix(key).and_then(|r| r.trim().strip_prefix(char::from(61))) { return v.split(char::from(34)).skip(1).step_by(2).filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-._+".contains(c))).map(|s| s.to_string()).collect(); } } } Vec::new() }
     pub fn root_name(&self) -> Option<String> { self.root_dir.file_name().map(|n| n.to_string_lossy().into_owned()) }
     pub fn rel_path(&self, p: &Path) -> String { p.strip_prefix(&self.root_dir).unwrap_or(p).display().to_string() }
     pub fn refresh_projects_cache(&mut self) { self.projects_cache = self.scan_projects(); }
@@ -33,6 +35,8 @@ impl App {
     pub fn switch_project(&mut self, dir: PathBuf) {
         self.root_dir = dir;
         self.selected_index = 0; self.preview_scroll = 0; self.checked_files.clear(); self.modified_files.clear(); self.file_mtimes.clear();
+        self.crates_backup = None; self.git_staged_set.clear(); self.git_status_data = None; self.preview_sel = None;
+        if let Some(plan) = self.patch_plan.take() { let _ = fs::remove_dir_all(&plan.tmp); }
         let proj = self.project_bin_name();
         self.cmd_logs = Self::load_persisted_logs(&proj);
         self.unseen_logs.clear();

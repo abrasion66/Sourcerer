@@ -6,7 +6,7 @@ use crate::app::{App, ClipTab};
 use crate::theme::Theme;
 use crate::ui::{centered_rect, clean_display_line, wrap_code_lines, SyntaxKind};
 
-fn row_bg(sel: bool) -> Style { if sel { Theme::tree_selected() } else { Style::default() } }
+fn row_bg(sel: bool) -> Style { if sel { Theme::sel_hover() } else { Style::default() } }
 fn avail(w: usize, head: &str) -> usize { w.saturating_sub(head.chars().count() + 3).max(16) }
 
 fn render_expandable_list(frame: &mut Frame, title: &str, entries: Vec<(Span<'static>, Span<'static>, Vec<String>)>, nav: (usize, Option<usize>, usize), empty_msg: &str, border_st: Style, size: (u16, u16)) {
@@ -57,12 +57,12 @@ pub fn render_init_cmd_popup(frame: &mut Frame, cmd: &str) {
     let r = frame.area(); let (x, y, w, h) = init_cmd_box(r.width, r.height); let area = ratatui::layout::Rect::new(r.x + x, r.y + y, w, h); frame.render_widget(Clear, area);
     let label = App::contains_cargo_cmd(cmd).unwrap_or_else(|| cmd.chars().filter(|c| !c.is_control()).take(60).collect());
         let lines = vec![Line::from(""),
-        Line::from(Span::styled("Commande Cargo détectée :", Theme::tree_file())),
+        Line::from(Span::styled("Commande détectée :", Theme::tree_file())),
         Line::from(""),
         Line::from(Span::styled(format!("  {label}  "), Theme::tree_selected())),
         Line::from(""),
     Line::from(vec![Span::styled("[Entrée]", Theme::tree_dir()), Span::styled(" - OK    ", Theme::tree_file()), Span::styled("[Esc]", Theme::tree_dir()), Span::styled(" - Annuler", Theme::line_number())])];
-    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚙ Confirmation Cargo ", Theme::border_active()), Theme::border_active(), true)), area);
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚠ Confirmation ", Theme::border_active()), Theme::border_active(), true)), area);
 }
 
 pub fn render_log_popup(frame: &mut Frame, app: &App) {
@@ -143,7 +143,7 @@ pub fn render_cargo_popup(frame: &mut Frame, app: &App) {
     let mut lines = vec![Line::from("")];
     for (idx, (key, name)) in rows.iter().enumerate() {
         let active = idx == app.cargo_cursor;
-        lines.push(Line::from(vec![Span::styled(format!("{}[{key}]", if active { "▶ " } else { "  " }), if active { Theme::tree_selected() } else { Theme::tree_dir() }), Span::styled(format!(" - {:<w$}", name, w = max_n), if active { Theme::tree_selected() } else { Theme::tree_file() })]));
+        lines.push(Line::from(vec![Span::styled(format!("{}[{key}]", if active { "▶ " } else { "  " }), if active { Theme::sel_hover() } else { Theme::tree_dir() }), Span::styled(format!(" - {:<w$}", name, w = max_n), if active { Theme::sel_hover() } else { Theme::tree_file() })]));
     }
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ⚙ Cargo ", Theme::border_active()), Theme::border_active(), true)), panes[0]);
     let desc = match app.cargo_cursor {

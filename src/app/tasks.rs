@@ -93,6 +93,5 @@ impl App {
             return;
         } add_args.extend(chosen);
         if self.git_rx.is_some() { return; } self.status_message = "⏳ git commit en cours...".into(); self.git_rx = Some(crate::git::spawn_git(self.root_dir.clone(), "git commit".into(), vec![add_args, vec!["commit".into(), "-m".into(), m]]));
-        self.saved_commits.clear(); clipboard::save_lines("commits", &self.project_bin_name(), &self.saved_commits); let _ = std::fs::remove_file(self.commit_txt_path());
     }
 }

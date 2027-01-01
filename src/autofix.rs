@@ -22,64 +22,28 @@ pub fn fix_command(cmd: &str) -> Result<(String, Vec<String>), String> {
             if !delim.is_empty() {
                 if let Some(ei) = lines.iter().skip(hi + 1).position(|l| l.trim() == delim) {
                     let body = lines[hi + 1..hi + 1 + ei].join(&char::from(10).to_string());
-                    let esc = body.replace(char::from(92), "\\\\").replace('\'', "\\'");
+                    let esc = body.replace(char::from(92), "\\\\").replace('\'', "'\\''");
                     let mut parts = vec![format!("python3 -c '{esc}'")];
                     parts.extend(lines[hi + 1 + ei + 1..].iter().map(|s| s.to_string()));
                     out = parts.join(&char::from(10).to_string());
-                    notes.push("Conversion heredoc Python -> python3 -c (fish)".into());
+                    notes.push("Conversion heredoc Python -> python3 -c".into());
                 }
             }
         }
-    }
-    {
-        let tr = out.trim_start().to_string();
-        if let Some(sp) = tr.find(char::from(32)) {
-            let (head, rest) = (&tr[..sp], tr[sp + 1..].trim_start());
-            let is_env = head.contains(char::from(61)) && !head.contains('/') && head.split(char::from(61)).next().map(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).unwrap_or(false);
-            if is_env && !rest.is_empty() && !out.trim_start().starts_with("env ") {
-                out = format!("env {head} {rest}");
-                notes.push("Conversion syntaxe fish : VAR=val commande -> env".into());
-            }
-        }
-    }    let mut fixed_lines = Vec::new();
-    let mut converted_export = false;
-    for line in out.lines() {
-        let tr = line.trim_start();
-        if let Some(rest) = tr.strip_prefix("export ") {
-            if let Some((k, v)) = rest.split_once(char::from(61)) {
-                let indent = &line[..line.len() - tr.len()];
-                fixed_lines.push(format!("{indent}set -x {} {}", k.trim(), v.trim()));
-                converted_export = true;
-                continue;
-            }
-        }
-        fixed_lines.push(line.to_string());
-    }
-    if converted_export {
-        out = fixed_lines.join(std::str::from_utf8(&[10]).unwrap_or(""));
-        notes.push("Conversion syntaxe fish : export -> set -x".into());
-    }
-    if let Some(rest) = out.trim_start().strip_prefix("RUST_BACKTRACE=") {
-        out = format!("env RUST_BACKTRACE={rest}");
-        notes.push("Conversion syntaxe fish : env RUST_BACKTRACE=...".into());
     }
     if out.contains("python3 -c '") && (out.contains("os.") || out.contains("sys.")) && !out.contains("import os") {
         out = out.replacen("python3 -c '", "python3 -c 'import os, sys; ", 1);
         notes.push("Ajout automatique de import os, sys".into());
     }
-    if out.contains("python3 -c") && out.contains(r#""""#) && out.contains(r#"\""#) {
+    if out.contains("python3 -c") && out.contains("\"\"\"") && out.contains(r#"\""#) {
         let mut res = String::with_capacity(out.len() + 16);
-        for (i, seg) in out.split(r#""""#).enumerate() {
-            if i > 0 { res.push_str(r#""""#); }
+        for (i, seg) in out.split("\"\"\"").enumerate() {
+            if i > 0 { res.push_str("\"\"\""); }
             if i % 2 == 1 { res.push_str(&seg.replace(r#"\""#, r#"\\\""#)); } else { res.push_str(seg); }
         }
         if res != out { out = res; notes.push("Échappement guillemets dans docstring Python".into()); }
     }
     if out.contains("python3 -c") && out.contains("\\u{") { out = out.replace("\\u{", "\\x"); notes.push("Échappement unicode Python (\\u{...})".into()); }
-    if !out.contains("python3 -c") && out.contains("$(") {
-        out = out.replace("$(", "(");
-        notes.push("Conversion syntaxe fish : $(...) -> (...)".into());
-    }
     for var in ["p", "path", "f", "file", "pc", "pm", "pk", "pe", "pa"] {
         let pat = format!("open({var}, \"w\").write(open({var}).read()");
         if out.contains(&pat) {
@@ -97,20 +61,28 @@ pub fn fix_command(cmd: &str) -> Result<(String, Vec<String>), String> {
     }
     if let Some(idx) = out.find("python3 -c '") {
         let start = idx + "python3 -c '".len();
-        let Some(end_rel) = out[start..].rfind('\'') else {
+        let end_rel = out[start..].match_indices('\'').map(|(i, _)| i).rfind(|&i| { let rest = &out[start + i + 1..]; rest.is_empty() || rest.starts_with(" #") || rest.starts_with(char::from(10)) || rest.starts_with(" &&") || rest.starts_with(" ;") }).or_else(|| out[start..].rfind('\''));
+        let Some(end_rel) = end_rel else {
             return Err("Bloc python3 tronqué (guillemet fermant manquant)".into());
         };
         let body = &out[start..start + end_rel];
         let (mut fixed, chars, mut i) = (String::with_capacity(body.len() + 16), body.chars().collect::<Vec<_>>(), 0);
         while i < chars.len() {
             if chars[i] == char::from(92) && i + 1 < chars.len() { fixed.push(chars[i]); fixed.push(chars[i + 1]); i += 2; continue; }
-            if chars[i] == '\'' { fixed.push(char::from(92)); }
+            if chars[i] == '\'' && i + 3 < chars.len() && chars[i + 1] == char::from(92) && chars[i + 2] == '\'' && chars[i + 3] == '\'' { fixed.extend(&chars[i..i + 4]); i += 4; continue; }
+            if chars[i] == '\'' { fixed.push('\''); fixed.push(char::from(92)); fixed.push('\''); }
             fixed.push(chars[i]); i += 1;
         }
         if fixed != body {
             out = format!("{}{}{}", &out[..start], fixed, &out[start + end_rel..]);
             notes.push("Échappement apostrophes internes dans python3 -c".into());
         }
+    }
+    for (a, b) in [("assert t.count(old)==1, t.count(old)", "assert t.count(old)==1 or (t.count(old)==0 and t.count(new)>=1), t.count(old)"),
+        ("assert t.count(a)==1, (a,t.count(a))", "assert t.count(a)==1 or (t.count(a)==0 and t.count(b)>=1), (a,t.count(a))"),
+        ("t=t.replace(old,helper+old)", "t=t if helper in t else t.replace(old,helper+old)"),
+        ("t = t.replace(old, helper + old)", "t = t if helper in t else t.replace(old, helper + old)")] {
+        if out.contains(a) && (a.contains("helper") || out.contains("new=") || out.contains("new =") || out.contains("(a, b) in") || out.contains("for a, b")) { out = out.replace(a, b); notes.push("Patch idempotent : déjà appliqué toléré".into()); }
     }
     Ok((out, notes))
 }
@@ -179,6 +151,13 @@ pub fn repair_cargo_error(output: &str, orig_cmd: &str) -> Option<(String, Strin
             }
         }
     }
+    if output.contains("duplicated attribute") {
+        if let Some(f) = output.lines().find_map(|l| l.trim().strip_prefix("--> ")).and_then(|r| r.split(':').next()) {
+            let fs = py_dq(f.trim());
+            let cmd = format!("python3 -c 'p = {q}{fs}{q}; ls = open(p).read().splitlines(); out = []; [out.append(l) for l in ls if not (l.strip() == {q}#[test]{q} and out and out[-1].strip() == {q}#[test]{q})]; open(p, {q}w{q}).write(chr(10).join(out) + chr(10))' && {orig_cmd}");
+            return Some((cmd, format!("Déduplication attribut #[test] dans {f}")));
+        }
+    }
     if output.contains("failed to parse lock file") || output.contains("corrupt") {
         return Some((format!("cargo clean && {orig_cmd}"), "Nettoyage du cache target/ corrompu".into()));
     }
@@ -196,13 +175,17 @@ mod tests {
     use super::fix_command;
 
     #[test]
-    fn test_fish_conversions() {
-        let (c1, n1) = fix_command("export FOO=bar").unwrap();
-        assert_eq!(c1, "set -x FOO bar");
-        assert!(!n1.is_empty());
-        let (c2, n2) = fix_command("echo $(date)").unwrap();
-        assert_eq!(c2, "echo (date)");
-        assert!(!n2.is_empty());
+    fn test_bash_unchanged() {
+        for cmd in ["export FOO=bar", "echo $(date)", "FOO=bar cargo check"] {
+            let (c, n) = fix_command(cmd).unwrap();
+            assert_eq!(c, cmd); assert!(n.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_apostrophe_bash() {
+        let (c, n) = fix_command("python3 -c 'print('x')'").unwrap();
+        assert!(c.contains("'\\''") && !n.is_empty());
     }
 
     #[test]
@@ -245,9 +228,9 @@ help: consider annotating `Foo` with `#[derive(Debug)]`"#;
         let (h, hn) = super::fix_command("python3 <<'PY'
 print('x')
 PY").unwrap();
-        assert!(h.starts_with("python3 -c '") && h.contains("print(\\'x\\')") && !hn.is_empty());
+        assert!(h.starts_with("python3 -c '") && h.contains("print('\\''x'\\'')") && !hn.is_empty());
         let (e, en) = super::fix_command("FOO=bar cargo check").unwrap();
-        assert!(e.starts_with("env FOO=bar cargo") && !en.is_empty());
+        assert_eq!(e, "FOO=bar cargo check"); assert!(en.is_empty());
         let (c, n) = super::fix_command(r#"python3 -c 'os.makedirs("a/b")'"#).unwrap();
         assert!(c.contains("import os, sys;") && !n.is_empty());
         let sample = r#"error[E0596]: cannot borrow `x` as mutable
@@ -272,6 +255,11 @@ help: consider changing this to be mutable"#;
         assert!(fixed.contains(r#"\\\"hi\\\""#) && !notes.is_empty());
     }
     #[test]
+    fn test_apostrophe_after_python_block() {
+        let cmd = "python3 -c 'x = 1' # l'utilisateur";
+        assert_eq!(fix_command(cmd).unwrap().0, cmd);
+    }
+    #[test]
     fn test_escaped_quote_left_alone() {
         let cmd = format!("python3 -c 'x = {q}a{b}{q}b{q}'", q = char::from(34), b = char::from(92));
         assert_eq!(fix_command(&cmd).unwrap().0, cmd);
@@ -282,6 +270,23 @@ help: consider changing this to be mutable"#;
         let (fixed, notes) = fix_command(cmd).unwrap();
         assert_eq!(fixed, cmd);
         assert!(notes.is_empty());
+    }
+    #[test]
+    fn test_idempotent_patch_assert() {
+        let cmd = r#"python3 -c 'old="a"; new="b"; assert t.count(old)==1, t.count(old); t=t.replace(old,new)'"#;
+        let (fixed, notes) = fix_command(cmd).unwrap();
+        assert!(fixed.contains("t.count(new)>=1") && !notes.is_empty());
+        let cmd2 = "python3 -c 'x=1'";
+        assert_eq!(fix_command(cmd2).unwrap().0, cmd2);
+        let cmd3 = r#"python3 -c 'old="a"; assert t.count(old)==1 or (t.count(old)==0 and t.count(new)>=1), t.count(old)'"#;
+        let (fixed3, notes3) = fix_command(cmd3).unwrap();
+        assert_eq!(fixed3, cmd3); assert!(notes3.is_empty());
+    }
+    #[test]
+    fn test_duplicated_attribute_repair() {
+        let sample = "warning: duplicated attribute\n   --> src/autofix.rs:268:5";
+        let (cmd, reason) = super::repair_cargo_error(sample, "cargo test").unwrap();
+        assert!(cmd.contains("src/autofix.rs") && cmd.contains("#[test]") && reason.contains("Déduplication"));
     }
     #[test]
     fn test_shell_path_escaping() {

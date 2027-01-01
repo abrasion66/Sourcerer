@@ -27,7 +27,7 @@ pub fn render_archive_popup(frame: &mut Frame, app: &App, ts: &str, proj: &str, 
         let b_st = |i: usize| if i == 1 && app.archive_list.is_empty() {
             Theme::inactive()
         } else if app.archive_btn == i {
-            Theme::tree_selected()
+            Theme::sel_hover()
         } else {
             Theme::tree_dir()
         };
@@ -58,7 +58,7 @@ pub fn render_archive_popup(frame: &mut Frame, app: &App, ts: &str, proj: &str, 
         for (idx, (name, _, sz, dt)) in app.archive_list.iter().enumerate().skip(skip).take(vis) {
             let sel = idx == app.archive_cursor;
             let st = if sel {
-                Theme::tree_selected()
+                Theme::sel_hover()
             } else {
                 Theme::tree_file()
             };

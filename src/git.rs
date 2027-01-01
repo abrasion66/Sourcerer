@@ -47,6 +47,7 @@ pub fn spawn_git(root: PathBuf, label: String, args: Vec<Vec<String>>) -> Receiv
         let mut combined = String::new();
         let mut all_ok = true;
         for cmd_args in args {
+            if cmd_args.first().map(|s| s.as_str()) == Some("commit") && Command::new("git").args(["diff", "--cached", "--quiet"]).current_dir(&root).status().map(|s| s.success()).unwrap_or(false) { combined.push_str("Rien à commiter, arbre propre."); combined.push(char::from(10)); continue; }
             match Command::new("git").args(&cmd_args).current_dir(&root).output() {
                 Ok(out) => {
                     let s_out = String::from_utf8_lossy(&out.stdout);
@@ -65,7 +66,7 @@ pub fn spawn_git(root: PathBuf, label: String, args: Vec<Vec<String>>) -> Receiv
 }
 pub fn init_repo(root: &Path) -> Result<String, String> {
     let gi = root.join(".gitignore");
-    if !gi.exists() { let _ = fs::write(&gi, format!("/target{}", char::from(10))); }
+    let cur = fs::read_to_string(&gi).unwrap_or_default(); if !cur.lines().any(|l| ["/target", "target", "/target/"].contains(&l.trim())) { let _ = fs::write(&gi, format!("{}{}/target{}", cur, if cur.is_empty() || cur.ends_with(char::from(10)) { String::new() } else { char::from(10).to_string() }, char::from(10))); }
     git_run(root, &["init", "-b", "main"]).map(|_| "✓ Dépôt Git initialisé (branche main)".into())
 }
 
@@ -86,9 +87,10 @@ pub fn parse_status_rows(raw: &str) -> (String, Vec<StatusRow>) {
     let mut branch = String::from("inconnue");
     let mut rows = Vec::new();
     for line in raw.lines() {
-        if let Some(b) = line.strip_prefix("## ") { branch = b.split("...").next().unwrap_or(b).trim().into(); continue; }
+        if let Some(b) = line.strip_prefix("## ") { branch = b.split("...").next().unwrap_or(b).trim().trim_start_matches("No commits yet on ").into(); continue; }
         if line.len() < 4 { continue; }
         let (code, path) = (&line[..2], line[3..].trim().trim_matches(char::from(34)));
+        let path = path.rsplit(" -> ").next().unwrap_or(path);
         let ignored = code == "!!";
         let (ord, st) = match code.trim() {
             "??" => (0, "● Nouveau"),
@@ -137,13 +139,28 @@ pub fn quick_status(root: &Path) -> Option<(String, Vec<StatusRow>, usize, bool)
 }
 
 pub fn recent_commits(root: &Path) -> Vec<(bool, String, String, String)> {
-    let synced: std::collections::HashSet<String> = git_out(root, &["log", "origin/main", "--format=%h", "-n", "40"]).map(|o| o.lines().map(|s| s.trim().to_string()).collect()).unwrap_or_default();
+    let synced: std::collections::HashSet<String> = git_out(root, &["log", "@{u}", "--format=%h", "-n", "40"]).map(|o| o.lines().map(|s| s.trim().to_string()).collect()).unwrap_or_default();
     let Some(raw) = git_out(root, &["log", "-n", "25", "--format=%h%x09%cr%x09%s"]) else { return Vec::new(); };
     raw.lines().filter_map(|l| { let mut p = l.splitn(3, char::from(9)); let h = p.next()?.trim().to_string(); let dt = p.next()?.trim().to_string(); let msg = p.next()?.trim().to_string(); Some((synced.contains(&h), h, dt, msg)) }).collect()
 }
 
 pub fn preview_push(root: &Path) -> (String, Vec<String>) {
-    let br = git_out(root, &["branch", "--show-current"]).filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
+    let br = git_out(root, &["branch", "--show-current"]).filter(|s| !s.is_empty()).unwrap_or_else(|| "HEAD".into());
     let raw = git_out(root, &["log", "@{u}..HEAD", "--oneline"]).or_else(|| git_out(root, &["log", "-n", "10", "--oneline"])).unwrap_or_default();
     (br, raw.lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_status_rows;
+    #[test]
+    fn parse_status_branche_codes_ignores() {
+        let raw = "## main...origin/main\n M src/main.rs\n?? nouveau.txt\n!! target/\nA  ajoute.rs";
+        let (br, rows) = parse_status_rows(raw);
+        assert_eq!(br, "main");
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].4, "nouveau.txt");
+        assert!(rows.iter().find(|r| r.4 == "target/").map(|r| r.5).unwrap_or(false));
+        assert!(rows.iter().all(|r| r.4 != "main...origin/main"));
+    }
 }

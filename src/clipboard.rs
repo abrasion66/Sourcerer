@@ -14,14 +14,20 @@ use std::sync::mpsc::{self, Receiver};
 use std::{fs, thread, time::Duration};
 
 #[derive(Debug, Clone)]
-pub enum ClipEvent { ValidCommand { hash: u64, cmd: String }, CommitTag { hash: u64, msg: String }, Incomplete }
+pub enum ClipEvent { ValidCommand { hash: u64, cmd: String, primary: bool }, CommitTag { hash: u64, msg: String }, Incomplete }
 
 fn xdg_dir(env_key: &str, fallback_sub: &str) -> PathBuf {
-    std::env::var_os(env_key).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback_sub))).unwrap_or_else(std::env::temp_dir)
+    std::env::var_os(env_key).map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback_sub))).unwrap_or_else(std::env::temp_dir)
 }
 
 fn state_file() -> PathBuf { xdg_dir("XDG_CACHE_HOME", ".cache").join("sourcerer_last_hash") }
-fn write_if_changed(path: &std::path::Path, content: &str) { if std::fs::read_to_string(path).map(|old| old == content).unwrap_or(false) { return; } let tmp = path.with_file_name(format!("{}.tmp{}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::process::id())); if fs::write(&tmp, content).is_ok() { let _ = fs::rename(&tmp, path); } }
+fn write_if_changed(path: &std::path::Path, content: &str) {
+    if std::fs::read_to_string(path).map(|old| old == content).unwrap_or(false) {
+    return;
+    } let tmp = path.with_file_name(format!("{}.tmp{}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::process::id()));
+    if fs::write(&tmp, content).is_ok() {
+    let _ = fs::rename(&tmp, path);
+    } }
 pub fn ram_dir() -> PathBuf { let d = PathBuf::from("/dev/shm"); if d.is_dir() { d } else { std::env::temp_dir() } }
 pub fn target_dir(proj: &str) -> PathBuf { ram_dir().join(format!("sourcerer_target_{proj}")) }
 pub fn cache_dir() -> PathBuf { let d = xdg_dir("XDG_CACHE_HOME", ".cache").join("sourcerer"); let _ = fs::create_dir_all(&d); d }
@@ -42,9 +48,19 @@ fn get_clipboard_text(primary: bool) -> Option<String> {
     if primary { cb.get().clipboard(LinuxClipboardKind::Primary).text().ok() } else { cb.get_text().ok() }
 }
 
+pub fn read_first_nonempty() -> Option<String> { get_clipboard_text(false).filter(|s| !s.trim().is_empty()).or_else(|| get_clipboard_text(true).filter(|s| !s.trim().is_empty())) }
 pub fn read_both() -> (String, String) {
     (get_clipboard_text(false).filter(|s| !s.is_empty()).unwrap_or_else(|| "(Vide)".into()),
      get_clipboard_text(true).filter(|s| !s.is_empty()).unwrap_or_else(|| "(Vide)".into()))
+}
+
+fn parse_clip(tr: &str, h: u64, primary: bool) -> Option<ClipEvent> {
+            if tr.starts_with("TODO:") && !tr.contains(char::from(10)) {
+                match tr.strip_suffix("# BIP") { Some(body) => { let msg = body.strip_prefix("TODO:").unwrap_or("").trim(); if msg.is_empty() { None } else { Some(ClipEvent::CommitTag { hash: h, msg: msg.into() }) } } None => Some(ClipEvent::Incomplete) }
+            } else if let Some(start) = ["BIP FORCE #", "BIP RETOUR", "BIP RELANCER", "BIP #"].iter().filter_map(|pat| tr.match_indices(pat).find(|(i, _)| *i == 0 || tr.as_bytes()[i - 1] == 10).map(|(i, _)| i)).min() {
+                let c = tr[start..].trim();
+                Some(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into(), primary } } else { ClipEvent::Incomplete })
+            } else { None }
 }
 
 pub fn spawn_watcher() -> Receiver<ClipEvent> {
@@ -71,12 +87,7 @@ pub fn spawn_watcher() -> Receiver<ClipEvent> {
                 if h == LAST_SELF_HASH.load(Ordering::Relaxed) || txt.trim().is_empty() { continue; }
                 let clean_txt = txt.replace(char::from(13), "").replace(char::from(160), " ");
                 let tr = clean_txt.trim();
-                let ev = if tr.starts_with("TODO:") && !tr.contains(char::from(10)) {
-                    match tr.strip_suffix("# BIP") { Some(body) => { let msg = body.strip_prefix("TODO:").unwrap_or("").trim(); if msg.is_empty() { None } else { Some(ClipEvent::CommitTag { hash: h, msg: msg.into() }) } } None => Some(ClipEvent::Incomplete) }
-                } else if let Some(start) = ["BIP FORCE #", "BIP RETOUR", "BIP #", "cls;"].iter().filter_map(|pat| tr.match_indices(pat).find(|(i, _)| *i == 0 || tr.as_bytes()[i - 1] == 10).map(|(i, _)| i)).min() {
-                    let c = tr[start..].trim();
-                    Some(if c.ends_with("# BIP") { ClipEvent::ValidCommand { hash: h, cmd: c.into() } } else { ClipEvent::Incomplete })
-                } else { None };
+                let ev = parse_clip(tr, h, primary);
                 if let Some(ev) = ev {
                     let mut ls = last_sent.lock().unwrap_or_else(|e| e.into_inner());
                     if h != ls.0 || ls.1.elapsed() >= Duration::from_millis(1500) { *ls = (h, std::time::Instant::now()); let _ = tx.send(ev); }
@@ -102,15 +113,21 @@ pub fn write(dest: Dest, text: &str) {
         Dest::Both => { run_wl_copy(&["--primary", "--trim-newline"], text.as_bytes()); run_wl_copy(&["--trim-newline"], text.as_bytes()); }
     }
 }
-pub fn write_file_uri(path: &std::path::Path) { run_wl_copy(&["--type", "text/uri-list"], format!("file://{}", path.display()).as_bytes()); }
+pub fn write_file_uri(path: &std::path::Path) { let mut uri = String::from("file://"); for b in path.display().to_string().bytes() { if b.is_ascii_alphanumeric() || [47, 45, 46, 95, 126].contains(&b) { uri.push(b as char); } else { uri.push_str(&format!("%{b:02X}")); } } run_wl_copy(&["--type", "text/uri-list"], uri.as_bytes()); }
 pub fn default_archive_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Documents") }
 pub fn default_projects_dir() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("GITHUB") }
-pub struct ConfigPaths<'a> { pub archive: &'a std::path::Path, pub projects: &'a std::path::Path, pub export: &'a std::path::Path }
-#[allow(clippy::too_many_arguments)]
-pub fn save_config(sound: u8, fmt: &str, lvl: u8, paths: ConfigPaths<'_>, verbose: [u8; 4], gh_user: &str, last_proj: &std::path::Path, makepkg: usize) {
-    write_if_changed(&config_path(), &format!("[sound]
-mode = {sound}
-[archive]
+pub struct ConfigSave<'a> {
+    pub fmt: &'a str, pub lvl: u8,
+    pub archive: &'a std::path::Path,
+    pub projects: &'a std::path::Path,
+    pub export: &'a std::path::Path,
+    pub verbose: [u8; 4], pub gh_user: &'a str,
+    pub last_proj: &'a std::path::Path,
+    pub makepkg: usize, pub auto_send: bool,
+}
+pub fn save_config(cfg: ConfigSave<'_>) {
+    let ConfigSave { fmt, lvl, archive, projects, export, verbose, gh_user, last_proj, makepkg, auto_send } = cfg;
+    write_if_changed(&config_path(), &format!("[archive]
 format = {fmt}
 level = {lvl}
 dir = {}
@@ -124,21 +141,39 @@ user = {gh_user}
 profile = {makepkg}
 [project]
 last = {}
-", paths.archive.display(), paths.projects.display(), paths.export.display(), verbose[0], verbose[1], verbose[2], verbose[3], last_proj.display()));
+[retour]
+auto_send = {}
+", archive.display(), projects.display(), export.display(), verbose[0], verbose[1], verbose[2], verbose[3], last_proj.display(), if auto_send { 1 } else { 0 }));
 }
-pub type LoadedConfig = (u8, String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String, Option<PathBuf>, usize);
+pub type LoadedConfig = (String, u8, PathBuf, PathBuf, PathBuf, [u8; 4], String, Option<PathBuf>, usize, bool);
 pub fn load_config() -> LoadedConfig {
     let raw = fs::read_to_string(config_path()).unwrap_or_default();
     let get = |k: &str| raw.lines().find_map(|l| l.trim().strip_prefix(k).and_then(|r| r.trim().strip_prefix(char::from(61))).map(|v| v.trim().to_string()));
-    let sound = get("mode").and_then(|v| v.parse().ok()).filter(|&m| m <= 3).unwrap_or(3);
     let fmt = get("format").filter(|v| v == "7z" || v == "zip").unwrap_or_else(|| "7z".into());
     let lvl = get("level").and_then(|v| v.parse().ok()).filter(|&l| l <= 2).unwrap_or(1);
     let dir = get("dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_archive_dir);
     let pdir = get("projects_dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_projects_dir);
     let vb = get("verbose").map(|s| { let p: Vec<u8> = s.split(char::from(95)).filter_map(|x| x.parse().ok()).map(|x: u8| x.min(2)).collect(); [p.first().copied().unwrap_or(1), p.get(1).copied().unwrap_or(1), p.get(2).copied().unwrap_or(1), p.get(3).copied().unwrap_or(1)] }).unwrap_or([1, 1, 1, 1]);
     let edir = get("export_dir").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default_archive_dir);
-    (sound, fmt, lvl, dir, pdir, edir, vb, get("user").unwrap_or_default(), get("last").filter(|v| !v.is_empty()).map(PathBuf::from), get("profile").and_then(|v| v.parse().ok()).filter(|&m| m <= 5).unwrap_or(0))
+    (fmt, lvl, dir, pdir, edir, vb, get("user").unwrap_or_default(), get("last").filter(|v| !v.is_empty()).map(PathBuf::from), get("profile").and_then(|v| v.parse().ok()).unwrap_or(0), get("auto_send").map(|v| v == "1").unwrap_or(false))
 }
 pub fn save_lines(kind: &str, proj: &str, list: &[String]) { write_if_changed(&cache_dir().join(format!("{kind}_{proj}.log")), &list.join("
 ")); }
 pub fn load_lines(kind: &str, proj: &str) -> Vec<String> { fs::read_to_string(cache_dir().join(format!("{kind}_{proj}.log"))).map(|s| s.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect()).unwrap_or_default() }
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_clip, ClipEvent};
+    #[test]
+    fn bip_valide_et_incomplet() {
+        assert!(matches!(parse_clip("BIP # t\nls # BIP", 1, false), Some(ClipEvent::ValidCommand { primary: false, .. })));
+        assert!(matches!(parse_clip("BIP # t\nls", 1, true), Some(ClipEvent::Incomplete)));
+        assert!(parse_clip("texte BIP # t\nls # BIP", 1, false).is_none());
+    }
+    #[test]
+    fn todo_et_prefixes() {
+        assert!(matches!(parse_clip("TODO: corriger # BIP", 2, false), Some(ClipEvent::CommitTag { .. })));
+        assert!(matches!(parse_clip("BIP RETOUR SORTIE # t\nls # BIP", 3, true), Some(ClipEvent::ValidCommand { primary: true, .. })));
+        assert!(parse_clip("rien", 4, false).is_none());
+    }
+}

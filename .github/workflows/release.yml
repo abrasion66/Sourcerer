@@ -17,7 +17,7 @@ jobs:
       image: archlinux:latest
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git rust fish llvm-bolt zip
+        run: pacman -Syu --noconfirm --needed base-devel git rust llvm-bolt zip
       - uses: actions/checkout@v4
       - name: Prepare builder
         run: |

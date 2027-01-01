@@ -40,7 +40,7 @@ pub fn render_startup_picker(frame: &mut Frame, app: &App, cursor: usize) {
     frame.render_widget(Paragraph::new(Span::styled("─".repeat(inner.width as usize), Theme::border_inactive())), chunks[1]);
     let items: Vec<ListItem> = app.projects_cache.iter().map(|(n, d)| ListItem::new(Line::from(Span::styled(format!("{} {}", if *d == app.root_dir { "●" } else { " " }, n), Theme::tree_file())).alignment(Alignment::Center))).collect();
     let mut ls = ListState::default(); ls.select(Some(cursor));
-    frame.render_stateful_widget(List::new(items).highlight_style(Theme::tree_selected()), chunks[2], &mut ls);
+    frame.render_stateful_widget(List::new(items).highlight_style(Theme::sel_hover()), chunks[2], &mut ls);
 }
 pub fn render_export_popup(frame: &mut Frame, app: &App) {
     let area = crate::ui::modal_area_pct(frame, crate::ui::EXPORT_PCT);
@@ -55,7 +55,7 @@ pub fn render_export_popup(frame: &mut Frame, app: &App) {
     let d_chk = if app.include_directives { "[x]" } else { "[ ]" };
     let d_st = if app.include_directives { Theme::ok() } else { Theme::line_number() };
     let bottom = Line::from(Span::styled(format!(" [D] {d_chk} Joindre {} ", app.projects_dir.join("AGENTS.md").display()), d_st)).alignment(Alignment::Center);
-    frame.render_stateful_widget(List::new(items).block(Block::default().title(title).title_bottom(bottom).borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::tree_selected()), area, &mut ls);
+    frame.render_stateful_widget(List::new(items).block(Block::default().title(title).title_bottom(bottom).borders(Borders::ALL).border_style(Theme::border_active())).highlight_style(Theme::sel_hover()), area, &mut ls);
 }
 pub fn render_dir_picker(frame: &mut Frame, dir: &std::path::Path, items: &[(String, std::path::PathBuf)], cursor: usize) {
     let area = crate::ui::modal_area_pct(frame, crate::ui::DIR_PICKER_PCT);
@@ -64,7 +64,7 @@ pub fn render_dir_picker(frame: &mut Frame, dir: &std::path::Path, items: &[(Str
     if !items.is_empty() {
         ls.select(Some(cursor));
     } let title = format!(" Dossier : {} — [→/Entrée] Ouvrir | [Espace] Choisir ici | [Esc] Annuler ", dir.display());
-    frame.render_stateful_widget(List::new(list).block(crate::ui::modal_block(title, Theme::border_active(), false)).highlight_style(Theme::tree_selected()), area, &mut ls);
+    frame.render_stateful_widget(List::new(list).block(crate::ui::modal_block(title, Theme::border_active(), false)).highlight_style(Theme::sel_hover()), area, &mut ls);
 }
 pub fn render_destroy_project_popup(frame: &mut Frame, app: &App, text: &str, cursor: usize) {
     let area = crate::ui::modal_area_pct(frame, crate::ui::DESTROY_PCT);
@@ -84,6 +84,22 @@ pub fn render_destroy_project_popup(frame: &mut Frame, app: &App, text: &str, cu
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" 💥 Destruction irréversible ", Theme::err()), Theme::err(), true)), area);
 }
 
+pub fn render_new_project_popup(frame: &mut Frame, app: &App, text: &str, cursor: usize) {
+    let area = crate::ui::modal_area_pct(frame, crate::ui::DESTROY_PCT);
+    let (b, cur_ch, a) = super::cursor_spans(text, cursor);
+    let lines = vec![
+        Line::from(""),
+        Line::from(vec![Span::styled("Créer un projet Cargo dans : ", Theme::tree_file()), Span::styled(app.projects_dir.display().to_string(), Theme::tree_dir())]),
+        Line::from(""),
+        Line::from(Span::styled("Nom du projet (lettres, chiffres, - et _) :", Theme::tree_file())),
+        Line::from(""),
+        Line::from(vec![Span::styled(" > ", Theme::border_active()), Span::styled(b, Theme::tree_file()), Span::styled(cur_ch, Theme::tree_selected()), Span::styled(a, Theme::tree_file())]),
+        Line::from(""),
+        Line::from(vec![Span::styled("[Entrée] Créer et ouvrir", Theme::border_active()), Span::styled("   |   ", Theme::line_number()), Span::styled("[Esc] Annuler", Theme::tree_dir())]),
+    ];
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(crate::ui::modal_block(Span::styled(" ✨ Nouveau projet ", Theme::border_active()), Theme::border_active(), true)), area);
+}
+
 pub fn render_makepkg_popup(frame: &mut Frame, cursor: usize, variants: &[(String, String, String, String, String)], workflow: &Option<(String, bool)>) {
     let r = frame.area();
     
@@ -91,24 +107,87 @@ pub fn render_makepkg_popup(frame: &mut Frame, cursor: usize, variants: &[(Strin
     frame.render_widget(Clear, area);
     let opts = [("1", "Generic (x86-64)"), ("2", "v3 (AVX2)"), ("3", "Natif (CPU local)"), ("4", "SUPER (natif + LTO)"), ("5", "BOLT (SUPER + bolt)"), ("6", "Installer .desktop")];
     let block_w = opts.iter().map(|(_, l)| l.chars().count()).chain(variants.iter().map(|(n, _, _, _, _)| n.chars().count())).max().unwrap_or(0) + 9; let pad = ((area.width as usize).saturating_sub(block_w) / 2).max(2); let sel = format!("{}▶ ", " ".repeat(pad)); let unsel = " ".repeat(pad + 2);
-    let fill = |label: &str| { let inner = (area.width as usize).saturating_sub(2); let txt = format!(" {label} "); let rem = inner.saturating_sub(txt.chars().count()); let left = rem / 2; format!("{}{txt}{}", "─".repeat(left), "─".repeat(rem - left)) }; let mut lines = vec![Line::from(Span::styled(fill("Builds de Sourcerer"), Theme::line_number())), Line::from("")];
+    let fill = |label: &str| {
+        let inner = (area.width as usize).saturating_sub(2);
+        let txt = format!(" {label} ");
+        let rem = inner.saturating_sub(txt.chars().count());
+        let left = rem / 2;
+        format!("{}{txt}{}", "─".repeat(left), "─".repeat(rem - left)) };
+        let mut lines = vec![Line::from(Span::styled(fill("Builds de Sourcerer"), Theme::line_number())), Line::from("")];
     for (i, (k, l)) in opts.iter().enumerate() {
         let a = i == cursor;
         lines.push(Line::from(vec![Span::styled(format!("{}[{k}] ", if a { &sel } else { &unsel }), if a {
-            Theme::tree_selected()
+            Theme::sel_hover()
         } else {
             Theme::tree_dir()
         }), Span::styled(*l, if a {
-            Theme::tree_selected()
+            Theme::sel_hover()
         } else {
             Theme::tree_file()
         })]));
     }
-    if !variants.is_empty() { lines.push(Line::from("")); lines.push(Line::from(Span::styled(fill("Build(s) du projet"), Theme::line_number()))); lines.push(Line::from("")); for (i, (name, _, _, _, _)) in variants.iter().enumerate() { let idx = 6 + i; let a = idx == cursor; lines.push(Line::from(vec![Span::styled(format!("{}[{}] ", if a { &sel } else { &unsel }, idx + 1), if a { Theme::tree_selected() } else { Theme::tree_dir() }), Span::styled(name.clone(), if a { Theme::tree_selected() } else { Theme::tree_file() })])); } }
-    if let Some((label, _)) = workflow { let idx = 6 + variants.len(); let a = idx == cursor; lines.push(Line::from("")); lines.push(Line::from(Span::styled(fill("Workflows GitHub"), Theme::line_number()))); lines.push(Line::from("")); lines.push(Line::from(vec![Span::styled(format!("{}[{}] ", if a { &sel } else { &unsel }, if idx < 9 { idx + 1 } else { 0 }), if a { Theme::tree_selected() } else { Theme::tree_dir() }), Span::styled(label.clone(), if a { Theme::tree_selected() } else { Theme::tree_file() })])); }
+    if !variants.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            fill("Build(s) du projet"), Theme::line_number())));
+        lines.push(Line::from(""));
+        for (i, (name, _, _, _, _)) in variants.iter().enumerate() {
+            let idx = 6 + i;
+            let a = idx == cursor;
+            let sty = if a { Theme::sel_hover() }
+                else { Theme::tree_dir() };
+            let nsty = if a { Theme::sel_hover() }
+                else { Theme::tree_file() };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{}[{}] ",
+                    if a { &sel } else { &unsel }, idx + 1), sty),
+                Span::styled(name.clone(), nsty),
+            ]));
+        }
+    }
+    if let Some((label, _)) = workflow {
+        let idx = 6 + variants.len();
+        let a = idx == cursor;
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            fill("Workflows GitHub"), Theme::line_number())));
+        lines.push(Line::from(""));
+        let sty = if a { Theme::sel_hover() }
+            else { Theme::tree_dir() };
+        let nsty = if a { Theme::sel_hover() }
+            else { Theme::tree_file() };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{}[{}] ",
+                if a { &sel } else { &unsel },
+                if idx < 9 { idx + 1 } else { 0 }), sty),
+            Span::styled(label.clone(), nsty),
+        ]));
+    }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(format!("  {}", "─".repeat((area.width as usize).saturating_sub(4))), Theme::line_number())));
-    let info = if cursor < 6 { ["Paquet Arch genere par Sourcerer, x86-64 generique", "Paquet Arch genere, x86-64-v3 AVX2", "Paquet Arch genere, optimise pour ce CPU", "Paquet Arch genere, natif O3 et LTO", "Paquet Arch genere, SUPER plus optimisation BOLT", "Installe seulement le lanceur .desktop"][cursor].to_string() } else if cursor == 6 + variants.len() { match workflow { Some((_, true)) => "Déclenche le workflow GitHub release.yml".to_string(), _ => "Génère le workflow de base .github/workflows/release.yml".to_string() } } else if let Some((_, cmd, desc, wf, _)) = variants.get(cursor - 6) { let base = if desc.is_empty() { cmd.clone() } else { desc.clone() }; if wf.is_empty() { base } else { format!("{base} · workflow {wf}") } } else { String::new() };
+    let info = if cursor < 6 {
+        [
+            "Paquet Arch genere par Sourcerer, x86-64 generique",
+            "Paquet Arch genere, x86-64-v3 AVX2",
+            "Paquet Arch genere, optimise pour ce CPU",
+            "Paquet Arch genere, natif O3 et LTO",
+            "Paquet Arch genere, SUPER plus optimisation BOLT",
+            "Installe seulement le lanceur .desktop",
+        ][cursor].to_string()
+    } else if cursor == 6 + variants.len() {
+        match workflow {
+            Some((_, true)) =>
+                "Déclenche le workflow GitHub release.yml".to_string(),
+            _ => "Génère le workflow de base .github/workflows/release.yml"
+                .to_string(),
+        }
+    } else if let Some((_, cmd, desc, wf, _)) = variants.get(cursor - 6) {
+        let base = if desc.is_empty() { cmd.clone() } else { desc.clone() };
+        if wf.is_empty() { base }
+        else { format!("{base} · workflow {wf}") }
+    } else {
+        String::new()
+    };
     lines.push(Line::from(Span::styled(format!("  {info}"), Theme::tree_md())));
     frame.render_widget(Paragraph::new(lines).block(crate::ui::modal_block(Span::styled(" 📦 Builds ", Theme::border_active()), Theme::border_active(), true)), area);
 }

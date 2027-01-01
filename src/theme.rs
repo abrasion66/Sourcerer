@@ -24,6 +24,7 @@ impl Theme {
     pub const DIFF_DEL_HL: Color = Color::Rgb(140, 35, 35); pub const DIFF_ADD_HL: Color = Color::Rgb(35, 110, 55);
     pub fn diff_del() -> Style { Style::default().fg(Color::Rgb(255, 150, 150)).bg(Self::DIFF_DEL_BG) }
     pub fn tree_hover() -> Style { Style::default().bg(Color::Rgb(35, 45, 60)) }
+    pub fn sel_hover() -> Style { Self::tree_hover().fg(Color::White) }
     pub fn ext_rs() -> Style { Style::default().fg(Color::Yellow) } pub fn ext_toml() -> Style { Style::default().fg(Color::Cyan) }
     pub fn ext_md() -> Style { Style::default().fg(Color::Rgb(190, 130, 255)) } pub fn tree_md() -> Style { Self::ext_md() }
     pub fn info() -> Style { Style::default().fg(Self::INFO).add_modifier(Modifier::BOLD) }

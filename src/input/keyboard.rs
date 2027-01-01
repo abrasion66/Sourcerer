@@ -16,11 +16,36 @@ pub fn handle_key(app: &mut App, k: KeyEvent) {
     if k.kind == KeyEventKind::Repeat && !(matches!(k.code,
         KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) || ((app.modal == Some(crate::app::Modal::Log) || app.modal == Some(crate::app::Modal::Todo)) && matches!(k.code,
         KeyCode::Delete | KeyCode::Char('d' | 'D'))) || (app.modal == Some(crate::app::Modal::Log) && matches!(k.code, KeyCode::Left | KeyCode::Right))) { return; }
-    if matches!(k.code, KeyCode::Char('x' | 'X')) && k.modifiers.contains(KeyModifiers::CONTROL) { if app.cargo_running.is_some() || app.archive_rx.is_some() || app.restore_rx.is_some() || app.git_rx.is_some() { app.splash_info.negative("Tâche en cours : quitter refusé"); } else { app.should_quit = true; } return; }
+    if matches!(k.code, KeyCode::Char('x' | 'X')) && k.modifiers.contains(KeyModifiers::CONTROL) {
+        if app.cargo_running.is_some() || app.archive_rx.is_some() || app.restore_rx.is_some() || app.git_rx.is_some() {
+        app.splash_info.negative("Tâche en cours : quitter refusé");
+        } else {
+        app.should_quit = true;
+        } return;
+        }
     if app.confirm_delete.is_some() { if matches!(k.code, KeyCode::Delete | KeyCode::Enter) { app.execute_delete_node(); } else { app.confirm_delete = None; } return; }
-    if app.confirm_quit { if matches!(k.code, KeyCode::Char('q' | 'Q')) { if app.cargo_running.is_some() || app.archive_rx.is_some() || app.restore_rx.is_some() || app.git_rx.is_some() { app.splash_info.negative("Tâche en cours : quitter refusé"); } else { app.should_quit = true; } } app.confirm_quit = false; return; }
+    if app.confirm_quit {
+        if matches!(k.code, KeyCode::Char('q' | 'Q')) {
+        if app.cargo_running.is_some() || app.archive_rx.is_some() || app.restore_rx.is_some() || app.git_rx.is_some() {
+        app.splash_info.negative("Tâche en cours : quitter refusé");
+        } else {
+        app.should_quit = true;
+        } } app.confirm_quit = false;
+        return;
+        }
     if app.pending_cmd.is_some() { match k.code { KeyCode::Enter => app.apply_pending_cmd(), KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.dismiss_pending_cmd(), _ => {} } return; }
-    if app.patch_plan.is_some() && matches!(k.code, KeyCode::Esc | KeyCode::Char(' ')) { match k.code { KeyCode::Esc => app.cancel_patch(), KeyCode::Char(' ') => { if app.patch_hold.is_none() { app.patch_hold = Some(std::time::Instant::now()); } } KeyCode::Up => app.preview_scroll = app.preview_scroll.saturating_sub(1), KeyCode::Down => app.preview_scroll = (app.preview_scroll + 1).min(app.preview_lines.len().saturating_sub(1)), KeyCode::PageUp => app.preview_scroll = app.preview_scroll.saturating_sub(15), KeyCode::PageDown => app.preview_scroll = (app.preview_scroll + 15).min(app.preview_lines.len().saturating_sub(1)), _ => {} } return; }
+    if app.patch_plan.is_some()
+        && matches!(k.code, KeyCode::Esc | KeyCode::Char(' ')) {
+        match k.code {
+            KeyCode::Esc => app.cancel_patch(),
+            KeyCode::Char(' ')
+                if app.patch_hold.is_none() => {
+                app.patch_hold = Some(std::time::Instant::now());
+            }
+            _ => {}
+        }
+        return;
+    }
     if handle_modal_key(app, k) { return; }
     if app.modal == Some(crate::app::Modal::Help) { if matches!(k.code, KeyCode::F(1) | KeyCode::Esc |  KeyCode::Enter | KeyCode::Char('q' | 'Q')) { app.modal = None; } return; }
     match k.code {
@@ -34,9 +59,9 @@ pub fn handle_key(app: &mut App, k: KeyEvent) {
         KeyCode::F(5) => { let was = app.modal == Some(crate::app::Modal::Todo); app.close_all_modals(); if !was { app.modal = Some(crate::app::Modal::Todo); } app.todo_scroll = 0; }
         KeyCode::Char('c' | 'C') => app.open_cargo_modal(), KeyCode::Char('q' | 'Q') => app.confirm_quit = true,
         KeyCode::Up => app.move_up(), KeyCode::Down => app.move_down(), KeyCode::PageUp => app.page_up(), KeyCode::PageDown => app.page_down(), KeyCode::Home => app.tree_home(), KeyCode::End => app.tree_end(),
-        KeyCode::Char(' ') if app.active_pane == crate::app::ActivePane::Tree && app.nodes.get(app.selected_index).map(|n| crate::app::archive_patch::is_tar_name(&n.name)).unwrap_or(false) => { app.start_patch_archive(app.nodes.get(app.selected_index).map(|n| n.path.clone())); if app.patch_plan.is_some() { app.patch_hold = Some(std::time::Instant::now()); } },
+        KeyCode::Char(' ') if app.active_pane == crate::app::ActivePane::Tree && app.nodes.get(app.selected_index).map(|n| crate::app::archive_patch::is_tar_name(&n.name)).unwrap_or(false) => { app.start_patch_archive(app.nodes.get(app.selected_index).map(|n| n.path.clone())); },
         KeyCode::Enter if app.active_pane == crate::app::ActivePane::Tree && app.nodes.get(app.selected_index).map(|n| crate::app::archive_patch::is_tar_name(&n.name)).unwrap_or(false) => app.start_patch_archive(app.nodes.get(app.selected_index).map(|n| n.path.clone())),
         KeyCode::Enter | KeyCode::Char('e' | 'E') if app.active_pane == crate::app::ActivePane::Tree => { if app.open_selected_in_editor() { app.open_tui_editor = true;
-            } } KeyCode::Tab => app.toggle_pane(), KeyCode::Delete => app.ask_delete_selected_node(), KeyCode::Char('r') => { app.refresh_view(); app.status_message = "Rafraîchi".into(); } _ => {}
+            } } KeyCode::Tab => app.toggle_pane(), KeyCode::Delete => app.ask_delete_selected_node(), _ => {}
     }
 }

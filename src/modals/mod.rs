@@ -78,12 +78,13 @@ pub fn render_help_popup(frame: &mut Frame) {
         sec("Fenêtres & Outils"),
         row("Alt + T / A / P / G / C", "Tools, Affichage, Projets, GitHub, Config"),
         row("F2 / F3 / F4 / F5", "Presse-papiers, Journal, Crates, TODO List"),
+        row("Menu Projets", "Nouveau projet (cargo init), Détruire projet (YES au Shift)"),
+        row("Retour IA", "Auto-envoi du retour dans le chat (config Retour IA)"),
         row("c / C", "Menu Cargo (Check, Clippy, Build, Test)"),
         row("F1", "Cette aide"),
         Line::from(""),
         sec("Export, Diff & Système"),
         row("Ctrl+E / Ctrl+D / F8", "Exporter, Diff session, Archive (Ctrl+F8 : purge, garde 3)"),
-        row("r", "Rafraîchir l'arborescence du projet"),
         row("Préfixe vert/jaune/rouge", "Modifié ok / Bouclier RAM / Modifié en échec (diff)"),
         row("Ctrl+D", "Diff de session pour débuggage, sans git"),
         row("Esc / q / Ctrl+X", "Fermer fenêtre / Quitter (refusé si tâche en cours)"),
@@ -92,6 +93,11 @@ pub fn render_help_popup(frame: &mut Frame) {
         row("Maintenir 2s", "Bouton sécurisé : restaurer, commit, push, arrêter"),
         row("Compilation", "Target en RAM (/dev/shm), disque épargné"),
         row("Archive F8", "Compressée en RAM, copiée une fois finie"),
+        Line::from(""),
+        sec("Archives"),
+        row("F9 / Espace maintenu", "Patch archive : récap avant application"),
+        row("Formats lus", "zip, 7z par 7z ; tar.gz, tar.zst par tar"),
+        row("7zip absent", "Archivage grisé, F8 désactivé, restauration libre"),
     ];
     frame.render_widget(Paragraph::new(shortcuts).block(crate::ui::modal_block(" 📖 Aide — Raccourcis clavier ", Theme::border_active(), false)), area);
 }

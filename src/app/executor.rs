@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn is_read_cmd(clean: &str) -> bool { let bins = ["grep", "sed", "awk", "cat", "head", "tail", "rg", "find", "ls"]; let segs: Vec<&str> = clean.split(&[';', '&',
-    '|']).map(str::trim).filter(|s| !s.is_empty()).collect(); !segs.is_empty() && !clean.contains('>') && segs.iter().all(|seg| bins.contains(&seg.split_whitespace().next().unwrap_or(""))) }
+    '|']).map(str::trim).filter(|s| !s.is_empty()).collect(); !segs.is_empty() && !clean.contains('>') && segs.iter().all(|seg| bins.contains(&seg.split_whitespace().next().unwrap_or("")) && !(seg.starts_with("sed ") && seg.contains(" -i")) && !seg.contains(" -delete") && !seg.contains(" -exec") && !seg.contains("system(") && !seg.contains("--pre")) }
 
 impl App {
     fn mark_handled(&mut self, hash: u64) { self.handled_hashes.insert(hash); clipboard::save_hash(hash); }
@@ -27,14 +27,26 @@ impl App {
         }
     }
     pub fn dismiss_pending_cmd(&mut self) { if let Some((hash, _)) = self.pending_cmd.take() { self.mark_handled(hash); self.status_message = "Commande ignorée".into(); } }
-    fn watch_paths(&self) -> Vec<PathBuf> { let mut paths = Vec::new(); crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths); if let Ok(rd) = fs::read_dir(&self.root_dir) { for e in rd.flatten() { let p = e.path(); let name = e.file_name().to_string_lossy().into_owned(); if p.is_file() && !crate::app::archive_patch::is_tar_name(&name) && !name.ends_with(".7z") && e.metadata().map(|m| m.len() <= 1_000_000).unwrap_or(false) { paths.push(p); } } } paths }
+    fn watch_paths(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let mut stack = vec![self.root_dir.clone()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(rd) = fs::read_dir(&dir) { for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if super::IGNORED_NAMES.contains(&name.as_str()) { continue; }
+                let p = e.path();
+                if e.file_type().map(|t| t.is_dir()).unwrap_or(false) { stack.push(p); } else if p.is_file() { paths.push(p); }
+            } }
+        }
+        paths
+    }
     pub fn sync_mtimes(&mut self) { for p in self.watch_paths() { if let Ok(mt) = fs::metadata(&p).and_then(|m| m.modified()) { self.file_mtimes.insert(p, mt); } } }
     pub fn watch_external(&mut self) {
         let paths = self.watch_paths();
         if self.file_mtimes.is_empty() { self.sync_mtimes(); return; }
         let mut changed: Vec<PathBuf> = Vec::new();
         for p in &paths { if let Ok(mt) = fs::metadata(p).and_then(|m| m.modified()) { match self.file_mtimes.get(p) { Some(old) if *old == mt => {} _ => { self.file_mtimes.insert(p.clone(), mt); changed.push(p.clone()); } } } }
-        let gone: Vec<PathBuf> = self.file_mtimes.keys().filter(|p| !paths.contains(p)).cloned().collect();
+        let path_set: std::collections::HashSet<&PathBuf> = paths.iter().collect(); let gone: Vec<PathBuf> = self.file_mtimes.keys().filter(|p| !path_set.contains(p)).cloned().collect();
         for p in &gone { self.file_mtimes.remove(p); }
         if changed.is_empty() && gone.is_empty() { return; }
         for p in &changed { self.modified_files.entry(p.clone()).or_insert(0); }
@@ -44,7 +56,26 @@ impl App {
         if self.patch_plan.is_none() && sel.as_ref().map(|sp| changed.contains(sp)).unwrap_or(false) { self.load_selected_preview(); }
         if let Some(p) = changed.first() { self.status_message = format!("Changement externe : {}", self.rel_path(p)); }
     }
-    fn snap_ram(&self) -> Vec<(PathBuf, Vec<u8>)> { let mut paths = Vec::new(); crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths); if let Ok(rd) = fs::read_dir(&self.root_dir) { for e in rd.flatten() { let p = e.path(); let name = e.file_name().to_string_lossy().into_owned(); if p.is_file() && !crate::app::archive_patch::is_tar_name(&name) && !name.ends_with(".7z") && e.metadata().map(|m| m.len() <= 1_000_000).unwrap_or(false) { paths.push(p); } } } paths.into_iter().filter_map(|p| fs::read(&p).ok().map(|b| (p, b))).collect() }
+    fn snap_ram(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut paths = Vec::new();
+        crate::estimation::walk_rs(&self.root_dir.join("src"), &mut paths);
+        if let Ok(rd) = fs::read_dir(&self.root_dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().into_owned();
+                let small = e.metadata()
+                    .map(|m| m.len() <= 1_000_000).unwrap_or(false);
+                if p.is_file()
+                    && !crate::app::archive_patch::is_tar_name(&name)
+                    && !name.ends_with(".7z") && small {
+                    paths.push(p);
+                }
+            }
+        }
+        paths.into_iter()
+            .filter_map(|p| fs::read(&p).ok().map(|b| (p, b)))
+            .collect()
+    }
     fn check_ram(&self, snap: &[(PathBuf, Vec<u8>)]) -> Option<String> {
         let mut hit = Vec::new();
         for (p, old) in snap {
@@ -56,7 +87,7 @@ impl App {
         if hit.is_empty() { None } else { Some(hit.join(", ")) }
     }
     fn format_log_title(&self, cmd: &str) -> (String, String) {
-        let tr_cmd = cmd.strip_prefix("cls;").unwrap_or(cmd).trim();
+        let tr_cmd = cmd.trim();
             let (raw_title,
             raw_clean) = if let Some(rest) = tr_cmd.strip_prefix("BIP FORCE #")
                 .or_else(|| tr_cmd.strip_prefix("BIP RETOUR ERREUR #")
@@ -95,8 +126,8 @@ impl App {
         self.persist_logs(); self.refresh_view(); self.log_cursor = 0; self.log_scroll = 0;
         match kind {
             1 => self.notify_color(msg, crate::theme::Theme::WARN, false),
-            2 => { self.copy_latest_log_error_only(); self.status_message = format!("✗ {msg}"); self.splash_info.negative(format!("{msg} → Ctrl+V dans le chat")); }
-            3 => { self.copy_latest_log_error_only(); self.status_message = msg.clone(); self.splash_info.colored(format!("{msg} → Ctrl+V dans le chat"), crate::theme::Theme::RESTORED, true); }
+            2 => { self.copy_latest_log_error_only(); self.status_message = format!("✗ {msg}"); self.splash_info.negative(format!("{msg} → Ctrl+V dans le chat")); self.auto_send_return(); }
+            3 => { self.copy_latest_log_error_only(); self.status_message = msg.clone(); self.splash_info.colored(format!("{msg} → Ctrl+V dans le chat"), crate::theme::Theme::RESTORED, true); self.auto_send_return(); }
             _ => { self.status_message = msg.clone(); self.splash_info.positive(msg); }
         }
         if let Some(st) = status { self.status_message = st; }
@@ -113,7 +144,7 @@ impl App {
         
         let snap = self.snap_ram();
         let t0 = std::time::Instant::now();
-        match Command::new("fish").args(["-c", &clean]).current_dir(&self.root_dir).env("CARGO_TARGET_DIR", clipboard::target_dir(&self.project_bin_name())).output() {
+        match Command::new("bash").args(["-c", &clean]).current_dir(&self.root_dir).stdin(std::process::Stdio::null()).env("CARGO_TARGET_DIR", clipboard::target_dir(&self.project_bin_name())).output() {
             Ok(out) => {
                 let filt = |b: &[u8]| String::from_utf8_lossy(b).lines().filter(|l| !l.trim_start().starts_with("Fresh ")).collect::<Vec<_>>().join(std::str::from_utf8(&[10]).unwrap_or(""));
                 let (stdout, stderr) = (filt(&out.stdout).trim().to_string(), filt(&out.stderr).trim().to_string());
@@ -166,7 +197,7 @@ Code", "Code") } else { detail };
 {preview}
 
 Diff :
-{d}") } else if cmd.trim_start().starts_with("BIP RETOUR ERREUR") {
+{d}") } else if cmd.trim_start().starts_with("BIP RETOUR ERREUR") || cmd.trim_start().starts_with("BIP RETOUR #") {
                 let e = stderr.lines().filter(|l| { let s = l.trim_start(); s.starts_with("error") || s.starts_with("-->") || s.starts_with("|") }).collect::<Vec<_>>().join("\n");
                 let e = if e.is_empty() { stderr.clone() } else { e };
                 format!("Titre :
@@ -196,11 +227,31 @@ Commande :
                     if is_read || want_return { self.copy(crate::clipboard::Dest::Both, &detail_copy, None); }
                     let st = if is_read || want_return { format!("#{id:03} {preview} → copié, Ctrl+V dans le chat") } else { format!("#{id:03} {preview}") };
                     self.finish_log(if sanitized { 1 } else { 0 }, format!("#{id:03} {preview}"), Some(st)); if is_read || want_return { self.splash_info.rainbow("copié, Ctrl+V dans le chat"); }
-                } else { self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); }
+                    if want_return { self.auto_send_return(); }
+                } else { self.finish_log(2, format!("#{id:03} ERREUR : {preview} → copié 1er + 2e"), None); self.auto_send_return(); }
                 ok
             }
-            Err(e) => { self.push_cmd_log(id, false, false, preview, format!("Erreur fish : {e}")); self.finish_log(2, format!("#{id:03} Erreur fish → copié 1er + 2e"), None); false }
+            Err(e) => { self.push_cmd_log(id, false, false, preview, format!("Erreur bash : {e}")); self.finish_log(2, format!("#{id:03} Erreur bash → copié 1er + 2e"), None); false }
         }
+    }
+    pub fn auto_send_return(&mut self) {
+        if !self.auto_send { return; }
+        self.auto_send_pending = true; self.auto_send_since = None; self.auto_send_click = !self.window_focused; self.auto_send_ref_app = if self.window_focused { None } else { self.active_app_id.clone() }; self.auto_send_armed_at = Some(std::time::Instant::now());
+        self.status_message = "🤖 Retour prêt, envoi dès que tu es dans le chat".into();
+    }
+    pub fn fire_auto_send(&mut self) {
+        self.auto_send_pending = false; self.auto_send_since = None;
+        std::thread::spawn(|| {
+            use evdev::{uinput::VirtualDevice, AttributeSet, InputEvent, KeyCode};
+            let mut keys = AttributeSet::<KeyCode>::new();
+            for k in [KeyCode::KEY_LEFTCTRL, KeyCode::KEY_V, KeyCode::KEY_ENTER] { keys.insert(k); }
+            let Ok(mut dev) = VirtualDevice::builder().and_then(|b| b.name("Sourcerer Retour IA").with_keys(&keys)).and_then(|b| b.build()) else { return; };
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let ev = |k: KeyCode, v: i32| InputEvent::new(evdev::EventType::KEY.0, k.code(), v);
+            let _ = dev.emit(&[ev(KeyCode::KEY_LEFTCTRL, 1), ev(KeyCode::KEY_V, 1), ev(KeyCode::KEY_V, 0), ev(KeyCode::KEY_LEFTCTRL, 0)]);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let _ = dev.emit(&[ev(KeyCode::KEY_ENTER, 1), ev(KeyCode::KEY_ENTER, 0)]);
+        });
     }
     pub fn toggle_log_expand(&mut self, open_only: Option<bool>) {
         if self.cmd_logs.get(self.log_cursor).is_some() {
@@ -286,7 +337,7 @@ Commande :
             let sep = format!("{nl}Erreur :{nl}");
             let err_only = entry.error_output.split_once(&sep).map(|(_, e)| e.trim()).filter(|e| !e.is_empty()).unwrap_or(entry.error_output.trim());
             let payload = format!("{}{nl}```{nl}{err_only}{nl}```", entry.preview); let msg = format!("Titre + Erreur #{:03} copiés", entry.id);
-            self.copy(crate::clipboard::Dest::Both, &payload, Some(msg));
+            self.copy(crate::clipboard::Dest::Both, &payload, Some(msg)); self.auto_send_return();
         }
     }
     pub fn persist_logs(&self) {
@@ -294,7 +345,7 @@ Commande :
         for l in &self.cmd_logs {
             let st = if l.duplicate { "5" } else if l.reverted { "4" } else if l.restored { "3" } else if l.ok { if l.sanitized { "2" } else { "1" } } else { "0" };
             let prev = l.preview.replace([nl, tab], " ");
-            let err_esc = l.error_output.replace(char::from(92), "\\").replace(nl, "\n").replace(tab, "\t");
+            let err_esc = l.error_output.replace(char::from(92), "\\\\").replace(nl, "\n").replace(tab, "\t");
             out.push_str(&format!("{}{tab}{}{tab}{}{tab}{}{nl}", l.id, st, prev, err_esc));
         }
         let _ = fs::write(clipboard::ram_dir().join(format!("sourcerer_cmd_logs_{}.tsv", self.project_bin_name())), out);
@@ -304,7 +355,7 @@ Commande :
         raw.lines().filter_map(|line| {
             let mut p = line.splitn(4, char::from(9));
             let id = p.next()?.parse().ok()?; let st = p.next()?; let preview = p.next()?.to_string();
-            let error_output = p.next()?.replace("\t", "    ").replace("\n", std::str::from_utf8(&[10]).unwrap_or("")).replace("\\\\", "\\");
+            let error_output = p.next()?.replace("\\\\", &char::from(1).to_string()).replace("\n", &char::from(10).to_string()).replace("\t", "    ").replace(char::from(1), "\\");
             Some(CmdLog { id, ok: st != "0" && st != "3" && st != "5", sanitized: st == "2", restored: st == "3", reverted: st == "4", duplicate: st == "5", preview, error_output })
         }).collect()
     }

@@ -4,7 +4,7 @@ use super::App;
 impl App {
     pub fn menu_items(idx: usize) -> &'static [&'static str] {
         match idx {
-            0 => &["Source > Text (Ctrl+E)", "Archivage (F8)", "Dépendances (F4)", "Cargo (c)", "GitHub (Alt+G)", "Rafraîchir (r)", "Package Arch"],
+            0 => &["Source > Text (Ctrl+E)", "Archive", "Dépendances (F4)", "Cargo (c)", "GitHub (Alt+G)", "Package Arch"],
             1 => &["Presse-papiers (F2)", "Journal commandes (F3)", "TODO List (F5)"],
             _ => &[],
         }
@@ -50,7 +50,8 @@ impl App {
             let ps = self.projects_cache.clone();
             let base = ps.len().max(1);
             self.menu_open = None;
-            if self.menu_item == base + 1 { self.open_destroy_project_modal(); }
+            if self.menu_item == base + 1 { self.open_new_project_modal(); }
+            else if self.menu_item == base + 2 { self.open_destroy_project_modal(); }
             else if let Some((_, dir)) = ps.get(self.menu_item).cloned() { self.switch_project(dir); }
             return;
         }
@@ -58,7 +59,7 @@ impl App {
         match (m, self.menu_item) {
             (0, 0) => self.open_export_modal(), (0, 1) => self.open_archive_modal(), (0, 2) => self.open_crates_modal(), (0, 3) => self.open_cargo_modal(),
             (0, 4) => self.open_git_dialog(),
-            (0, 5) => { self.refresh_view(); self.status_message = "Arborescence rafraîchie".into(); } (0, 6) => self.open_makepkg_modal(),
+            (0, 5) => self.open_makepkg_modal(),
             (1, 0) => self.toggle_clip_viewer(), (1, 1) => { self.modal = Some(crate::app::Modal::Log); self.log_cursor = 0; } (1, 2) => { self.modal = Some(crate::app::Modal::Todo); } _ => {}
         }
     }

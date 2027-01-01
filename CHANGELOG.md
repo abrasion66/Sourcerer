@@ -3,6 +3,12 @@
 ## Non publié
 
 ### Ajouté
+- Auto-envoi du retour IA dans le chat via evdev, securise par le focus
+- Nouveau projet dans le menu Projets : cargo init et bascule directe
+- Saisie majuscules au Shift corrigée, confirmation YES de destruction incluse
+- Détection 7zip : archivage grisé et F8 désactivé si le programme est absent, avertissement en config
+- Zip créé et lu par 7z, tar.xxx par tar, asset workflow en tar.zst, gz en lecture seule
+- Aide : section Archives, formats lus et cas 7zip absent
 - TODO update permanent sur le projet sourcerer
 - Patch archive : tar et zip à côté de Cargo.toml, extraction 7z en RAM, récap Écraser/Créer/A jour/Ambigu/Introuvable/Refusé avant application
 - Déclenchement du patch par navigation sur l archive, F9, Entrée ou double-clic, même récap dans tous les cas
