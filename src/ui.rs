@@ -278,7 +278,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     let b_prev = if app.active_pane == ActivePane::Preview { Theme::border_active() } else { Theme::border_inactive() };
     let kind = if app.preview_title.ends_with(".md") { SyntaxKind::Markdown } else if app.preview_title.ends_with(".toml") || app.preview_title.ends_with(".lock") { SyntaxKind::Toml } else { SyntaxKind::Rust };
     let cur_path = app.nodes.get(app.selected_index).map(|n| &n.path);
-    let wrapped = if let Some(old_lines) = cur_path.and_then(|cp| app.file_diffs.get(cp)) { build_visual_diff(old_lines, &app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) } else { wrap_code_lines(&app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) };
+    let wrapped = if let Some(old_lines) = cur_path.and_then(|cp| app.file_diffs.get(cp)).filter(|o| o.len() <= 2000 && app.preview_lines.len() <= 2000) { build_visual_diff(old_lines, &app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) } else { wrap_code_lines(&app.preview_lines, panes[1].width.saturating_sub(2) as usize, kind) };
     let sel_rng = app.preview_sel.map(|(a, b)| (a.min(b), a.max(b)));
     let ph = panes[1].height.saturating_sub(2) as usize; let p_skip = app.preview_scroll.min(wrapped.len().saturating_sub(ph));
         let visible: Vec<Line> = wrapped.into_iter().enumerate().skip(p_skip).take(ph).map(|(idx, mut ln)| { if let Some((lo,

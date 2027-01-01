@@ -455,7 +455,7 @@ fn key_cargo(app: &mut App, k: KeyEvent) -> bool {
                 KeyCode::Char('b' | 'B') if app.cargo_running.is_none() && app.crates_backup.is_some() => app.rollback_crates(),
                 KeyCode::Char('r' | 'R') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => app.execute_built_binary(false),
                 KeyCode::Char('a' | 'A') if !ok && app.cargo_running.is_none() => { app.try_autofix_cargo(); }
-                KeyCode::Char('r' | 'R') if app.cargo_running.is_none() => { if let Some((c, _, _)) = app.cargo_output.clone() { app.launch_custom_cargo(c); } }
+                KeyCode::Char('r' | 'R') if app.cargo_running.is_none() => { if let Some((c, _, _)) = app.cargo_output.clone() { if c.starts_with("cargo") || c.starts_with("git") { app.launch_custom_cargo(c); } } }
                 KeyCode::Char('p' | 'P') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c == "git commit").unwrap_or(false) => { app.cargo_output = None; app.modal = None; app.run_git_preset(crate::git::GitTab::Push); }
                 KeyCode::Char('p' | 'P') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.starts_with("cargo build")).unwrap_or(false) => app.execute_built_binary(true),
                 KeyCode::Char('m' | 'M') if ok && app.cargo_output.as_ref().map(|(c, _, _)| c.contains("push")).unwrap_or(false) => { app.cargo_output = None; app.open_makepkg_modal(); }
