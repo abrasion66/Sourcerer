@@ -264,7 +264,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
         while let Ok(ev) = clip_rx.try_recv() {
             match ev {
                 ClipEvent::ValidCommand { hash, cmd, primary } => {
-                    if primary {
+                    if app.handled_hashes.contains(&hash) { } else if primary {
                         if app.pending_cmd.as_ref().map(|(h, _)| *h) != Some(hash) {
                             app.pending_cmd = Some((hash, cmd)); app.status_message = "Sélection (1er) : confirmer la commande ?".into();
                         }

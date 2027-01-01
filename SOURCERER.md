@@ -38,6 +38,7 @@ BIP # <Titre court et explicite pour le journal>
 ```
 * **Titre obligatoire** : La premįre ligne doit impérativement commencer par `BIP # ` suivi d'un titre descriptif court (ex. `BIP # Ajout du tri dans git.rs`).
 * **Clôture obligatoire** : Le bloc doit se terminer exactement par ` # BIP`. Sans cette balise de fin, Sourcerer signale un `Bloc incomplet (# BIP manquant)` et n'exécute rien.
+* **Blocs en séquence** : plusieurs blocs BIP par réponse sont autorisés, l auto-copie AT-SPI clique les boutons Copier du dernier article dans l ordre, 4 secondes entre chaque. Les parties intermédiaires sont en `BIP #` sans retour, seul le dernier bloc, le check, est en `BIP RETOUR`. Une partie ne doit pas dépendre du retour de la précédente.
 
 ### B. Bloc de contournement du Bouclier RAM : `BIP FORCE # ... # BIP`
 Sourcerer intègre un **Bouclier RAM** qui surveille les fichiers .rs de src/ et les fichiers de la racine jusqu'à 1 Mo : restauration si le fichier devient blanc, disparaît, devient illisible, ou, pour un ancien fichier de plus de 100 octets, chute sous la moitié de sa taille.
