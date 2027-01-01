@@ -253,7 +253,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
     let mut window_focused = true;
     let (click_tx, click_rx) = std::sync::mpsc::channel::<std::time::Instant>();
     let (app_tx, app_rx) = std::sync::mpsc::channel::<String>(); crate::toplevel::spawn(app_tx);
-    let (focus_tx, focus_rx) = std::sync::mpsc::channel::<bool>(); crate::atspi_focus::spawn(focus_tx);
+    let (focus_tx, focus_rx) = std::sync::mpsc::channel::<String>(); crate::atspi_focus::spawn(focus_tx);
     for (_path, mut dev) in evdev::enumerate() {
         if dev.supported_keys().is_some_and(|k| k.contains(evdev::KeyCode::BTN_LEFT)) {
             let tx = click_tx.clone();
@@ -288,7 +288,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App, clip_rx: std::sync::m
             }
         }
         app.tick = app.tick.wrapping_add(1);
-        while let Ok(f) = focus_rx.try_recv() { app.input_focused = Some(f); }
+        while let Ok(f) = focus_rx.try_recv() { if let Some(c) = f.strip_prefix("C").and_then(|s| s.parse::<i64>().ok()) { if app.copy_btn_count >= 0 && c > app.copy_btn_count && app.active_app_id.as_deref().is_some_and(|a| a.contains("floorp")) && !app.auto_send_pending { crate::atspi_focus::click_copy(); } app.copy_btn_count = c; } else { app.input_focused = Some(f == "1"); } }
         while let Ok(app_id) = app_rx.try_recv() { if app.auto_send_pending && app.auto_send_ref_app.as_deref().is_some_and(|r| r != app_id) { app.auto_send_click = false; app.auto_send_ref_app = None; app.auto_send_since = None; app.auto_send_delay_ms = 2000; } app.active_app_id = Some(app_id); }
         while let Ok(click_at) = click_rx.try_recv() { if app.auto_send_pending && !window_focused && app.auto_send_armed_at.is_some_and(|a| click_at > a + std::time::Duration::from_millis(300)) { app.auto_send_click = true; app.auto_send_ref_app = app.active_app_id.clone(); app.auto_send_since = None; } }
         if app.auto_send_pending {

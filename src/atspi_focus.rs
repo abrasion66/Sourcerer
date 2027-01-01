@@ -5,6 +5,7 @@ const SCRIPT: &str = r#"import gi, time, sys
 gi.require_version("Atspi","2.0")
 from gi.repository import Atspi
 last = None
+last_cnt = -1
 while True:
     found = False
     try:
@@ -28,17 +29,36 @@ while True:
                     for j in range(n.get_child_count()): stack.append((n.get_child_at_index(j), depth+1))
                 except Exception: pass
     except Exception: pass
+    cnt = 0
+    try:
+        d = Atspi.get_desktop(0)
+        for i in range(d.get_child_count()):
+            app = d.get_child_at_index(i)
+            if not app or app.get_name() != "Floorp": continue
+            stack = [(app, 0)]
+            while stack:
+                n, depth = stack.pop()
+                if depth > 30: continue
+                try:
+                    if n.get_role_name() == "button" and (n.get_name() or "") == "Copier la réponse": cnt += 1
+                except Exception: pass
+                try:
+                    for j in range(n.get_child_count()): stack.append((n.get_child_at_index(j), depth+1))
+                except Exception: pass
+    except Exception: pass
+    if cnt != last_cnt:
+        last_cnt = cnt; print("C" + str(cnt), flush=True)
     if found != last:
         last = found; print("1" if found else "0", flush=True)
     time.sleep(0.3)
 "#;
-pub fn spawn(tx: Sender<bool>) {
+pub fn spawn(tx: Sender<String>) {
     std::thread::spawn(move || {
         let Ok(mut child) = Command::new("python3").args(["-c", SCRIPT]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return };
         let Some(out) = child.stdout.take() else { return };
         for line in BufReader::new(out).lines() {
             let Ok(l) = line else { break };
-            let _ = tx.send(l.trim() == "1");
+            let _ = tx.send(l.trim().to_string());
         }
     });
 }
@@ -70,4 +90,41 @@ for i in range(d.get_child_count()):
 "#;
 pub fn grab_input() {
     std::thread::spawn(|| { let _ = Command::new("python3").args(["-c", GRAB]).stdout(Stdio::null()).stderr(Stdio::null()).status(); });
+}
+
+const CLICK: &str = r#"import gi, time
+gi.require_version("Atspi","2.0")
+from gi.repository import Atspi
+from evdev import UInput, AbsInfo, ecodes as e
+time.sleep(1.0)
+d = Atspi.get_desktop(0)
+vis = []
+for i in range(d.get_child_count()):
+    app = d.get_child_at_index(i)
+    if not app or app.get_name() != "Floorp": continue
+    stack = [(app, 0)]
+    while stack:
+        n, depth = stack.pop()
+        if depth > 30: continue
+        try:
+            if n.get_role_name() == "button" and (n.get_name() or "") == "Copier la réponse":
+                r = n.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+                if r.x > 600 and r.y >= 0: vis.append((r.y, r.x + r.width//2 - 8, r.y + r.height//2 - 8))
+        except Exception: pass
+        try:
+            for j in range(n.get_child_count()): stack.append((n.get_child_at_index(j), depth+1))
+        except Exception: pass
+if vis:
+    vis.sort(); y, cx, cy = vis[-1]
+    cap = {e.EV_KEY: [e.BTN_LEFT], e.EV_ABS: [(e.ABS_X, AbsInfo(0, 0, 1920, 0, 0, 0)), (e.ABS_Y, AbsInfo(0, 0, 1080, 0, 0, 0))]}
+    ui = UInput(cap, name="Sourcerer Pointeur")
+    time.sleep(0.5)
+    ui.write(e.EV_ABS, e.ABS_X, cx); ui.write(e.EV_ABS, e.ABS_Y, cy); ui.syn()
+    time.sleep(0.6)
+    ui.write(e.EV_KEY, e.BTN_LEFT, 1); ui.syn(); time.sleep(0.12)
+    ui.write(e.EV_KEY, e.BTN_LEFT, 0); ui.syn()
+    time.sleep(0.3); ui.close()
+"#;
+pub fn click_copy() {
+    std::thread::spawn(|| { let _ = Command::new("python3").args(["-c", CLICK]).stdout(Stdio::null()).stderr(Stdio::null()).status(); });
 }
